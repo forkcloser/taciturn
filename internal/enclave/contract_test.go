@@ -287,8 +287,17 @@ func TestLoadSignCloseLeavesNothingBehind(t *testing.T) { //nolint:paralleltest 
 		return now
 	}
 
-	for range warmUp {
+	// The warm-up's readings are logged and judge nothing: a failure then
+	// shows in its own log whether the framework's first rise came late or
+	// every thousand rounds rose alike.
+	t.Logf("before the warm-up: %d bytes in use", inUse())
+
+	for done := 1; done <= warmUp; done++ {
 		round()
+
+		if done%rounds == 0 {
+			t.Logf("warm-up, %d rounds: %d bytes in use", done, inUse())
+		}
 	}
 
 	before := inUse()

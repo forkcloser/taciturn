@@ -233,8 +233,10 @@ func TestStoreLoadDelete(t *testing.T) {
 // Why windows, and why two thousand rounds first: on macOS 27.0.1 the
 // framework's own bytes rose by 137,392 over the first thousand rounds, by
 // 21,824 over the second and 5,456 over the third, and from there moved in
-// steps of 5,456 bytes, up or down, none to two a thousand rounds. A leak
-// leaves as much every window; that does not.
+// steps of 5,456 bytes, up or down, none to two a thousand rounds. The rise
+// does not always end with the two thousand: in a run of the whole package
+// the first window left 21,824 and the second 5,456, which ended the test.
+// A leak leaves as much every window; that does not.
 //
 // What that holds: one smallest block kept a round fails the test where the
 // steps are still or rise. A step down in a window hides as much of a leak

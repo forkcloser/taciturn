@@ -393,6 +393,12 @@ func TestRotate(t *testing.T) {
 	successor, _ := key(t, "ignored", 3)
 	successor.Policy = policy.Policy{}
 
+	// A lookup the store no longer agrees with, by the name alone and by the
+	// successor alone: either is a key that changed hands since.
+	renamedSince, linkedSince := looked, looked
+	renamedSince.Name = "bot-before"
+	linkedSince.Successor = bystander.Fingerprint
+
 	refusals := map[string]struct {
 		looked    keystore.Record
 		renamed   string
@@ -409,6 +415,8 @@ func TestRotate(t *testing.T) {
 			keystore.ErrInvalid,
 		},
 		"a key the store does not have": {successor, "bot@1", successor, keystore.ErrNotFound},
+		"a key renamed since looked up": {renamedSince, "bot@1", successor, keystore.ErrExists},
+		"a key linked since looked up":  {linkedSince, "bot@1", successor, keystore.ErrExists},
 		"a key that is not one":         {keystore.Record{Fingerprint: "bot"}, "bot@1", successor, keystore.ErrInvalid},
 	}
 

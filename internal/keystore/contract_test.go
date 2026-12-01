@@ -471,6 +471,53 @@ func TestRotate(t *testing.T) {
 	}
 }
 
+// A store that cannot be written says so: neither an edit, a new key nor a
+// rotation passes for done, and what was there is still there.
+func TestWritesThatFailAreErrors(t *testing.T) {
+	t.Parallel()
+
+	if os.Geteuid() == 0 {
+		t.Skip("root writes where the mode says no")
+	}
+
+	store := open(t)
+	record, _ := key(t, "bot", 1)
+
+	if err := store.Create(record); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Chmod(store.Dir(), 0o500); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = os.Chmod(store.Dir(), 0o700) })
+
+	_, err := store.Edit("bot", func(r *keystore.Record) error {
+		r.Policy.Namespaces = []string{"other"}
+
+		return nil
+	})
+	if err == nil {
+		t.Fatal("an edit the store could not write returned no error")
+	}
+
+	other, _ := key(t, "other", 2)
+	if err = store.Create(other); err == nil {
+		t.Fatal("a key the store could not write returned no error")
+	}
+
+	successor, _ := key(t, "next", 3)
+	if _, _, err = store.Rotate(record, "bot@1", successor); err == nil {
+		t.Fatal("a rotation the store could not write returned no error")
+	}
+
+	list, err := store.List()
+	if err != nil || len(list) != 1 || !sameRecord(list[0], record) {
+		t.Fatalf("the store after the failed writes: %+v, %v", list, err)
+	}
+}
+
 // Of the rotations of one key made at once, from stores opened apart as two
 // commands open them, one hands the name over and the others are refused
 // and write nothing: the key is linked to the one successor the store holds.

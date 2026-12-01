@@ -832,6 +832,12 @@ func TestCorruptionIsReportedNotServed(t *testing.T) {
 			if !errors.Is(err, keystore.ErrCorrupt) || asked {
 				t.Fatalf("Edit beside corruption: %v, change asked: %v", err, asked)
 			}
+
+			// So does a rotation, which writes nothing then.
+			successor, _ := key(t, "next", 3)
+			if _, _, err = store.Rotate(record, "bot@1", successor); !errors.Is(err, keystore.ErrCorrupt) {
+				t.Fatalf("Rotate beside corruption: %v", err)
+			}
 		})
 	}
 }

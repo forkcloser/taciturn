@@ -220,8 +220,8 @@ Per key, in its record, set by the command line:
   ],
   "namespaces": ["git"],
   "peers": [
-    "path=/Users/me/Library/Application Support/hermetic/store/pkgs/github_release/github.com/forkcloser/openssh/*/*/*/bin/ssh",
-    "path=/Users/me/Library/Application Support/hermetic/store/pkgs/github_release/github.com/forkcloser/openssh/*/*/*/bin/ssh-keygen"
+    "path=/Users/me/Library/Application Support/hermetic/store/pkgs/github_release/github.com/packcloser/openssh/*/*/*/bin/ssh",
+    "path=/Users/me/Library/Application Support/hermetic/store/pkgs/github_release/github.com/packcloser/openssh/*/*/*/bin/ssh-keygen"
   ]
 }
 ```

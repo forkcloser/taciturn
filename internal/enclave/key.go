@@ -20,6 +20,15 @@ const (
 // coordinates, the form Public returns and Load takes.
 const PointSize = 65
 
+// P521PointSize is an uncompressed P-521 point: 0x04 and two 66-byte
+// coordinates, the public half of a wrapped key.
+const P521PointSize = 133
+
+// WrappedSize is a wrapped key in its encrypted form, as a record keeps
+// it: a one-time P-256 point of 65 bytes, the 199 bytes of the P-521 key
+// encrypted, and a 16-byte tag (docs/design.md F27).
+const WrappedSize = 280
+
 // MaxLabel bounds a keychain label; a fingerprint is 50 characters.
 const MaxLabel = 128
 
@@ -63,6 +72,20 @@ func validateClass(class Class) error {
 func validatePoint(public []byte) error {
 	if len(public) != PointSize || public[0] != 0x04 {
 		return fmt.Errorf("public key of %d bytes: %w", len(public), ErrInvalid)
+	}
+
+	return nil
+}
+
+// validateWrapped says whether bytes have the shape of a wrapped key's
+// public point and of its encrypted form.
+func validateWrapped(public, encrypted []byte) error {
+	if len(public) != P521PointSize || public[0] != 0x04 {
+		return fmt.Errorf("public key of %d bytes: %w", len(public), ErrInvalid)
+	}
+
+	if len(encrypted) != WrappedSize {
+		return fmt.Errorf("encrypted key of %d bytes: %w", len(encrypted), ErrInvalid)
 	}
 
 	return nil

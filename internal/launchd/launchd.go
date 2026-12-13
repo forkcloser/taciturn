@@ -29,9 +29,12 @@ var (
 )
 
 const (
-	plistMode    fs.FileMode = 0o644
-	dirMode      fs.FileMode = 0o755
-	logsMode     fs.FileMode = 0o700
+	plistMode fs.FileMode = 0o644
+	// dirMode is for a directory this package has to make: the user's
+	// LaunchAgents directory, or the agent's log directory. By default both
+	// sit under ~/Library, which macOS keeps to its owner, so nobody else
+	// could reach a wider one. A directory that exists keeps the mode it has.
+	dirMode      fs.FileMode = 0o700
 	commandLimit             = 30 * time.Second
 )
 
@@ -102,7 +105,7 @@ func Install(ctx context.Context, paths Paths, executable string) error {
 		return fmt.Errorf("creating %s: %w", filepath.Dir(paths.Plist), err)
 	}
 
-	if err := os.MkdirAll(paths.Logs, logsMode); err != nil {
+	if err := os.MkdirAll(paths.Logs, dirMode); err != nil {
 		return fmt.Errorf("creating %s: %w", paths.Logs, err)
 	}
 

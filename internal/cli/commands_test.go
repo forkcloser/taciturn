@@ -311,7 +311,8 @@ func TestKeyCommandsTakeTheFingerprint(t *testing.T) {
 	}
 
 	// In the order a key's life takes them; rotate needs the enclave and
-	// is the hardware lane's.
+	// is the hardware lane's, and delete, which asks the keychain, comes
+	// after.
 	commands := [][]string{
 		{"show"},
 		{"allow", "-user", "git", "-host", "h", "-known-hosts", knownHosts},
@@ -320,7 +321,6 @@ func TestKeyCommandsTakeTheFingerprint(t *testing.T) {
 		{"signers", "-principal", "bot@example"},
 		{"disallow", "-host", "h"},
 		{"retire"},
-		{"delete", "-yes"},
 	}
 
 	byName, _ := seed(t, "bot")
@@ -349,15 +349,21 @@ func TestKeyCommandsTakeTheFingerprint(t *testing.T) {
 
 		// The two stores hold two keys: what is printed differs by the key
 		// alone, and by the instant of a retirement.
-		if command[0] != "show" && command[0] != "signers" && command[0] != "retire" && command[0] != "delete" &&
-			out != wantOut {
+		if command[0] != "show" && command[0] != "signers" && command[0] != "retire" && out != wantOut {
 			t.Fatalf("key %s by fingerprint printed %q, by name %q", command[0], out, wantOut)
 		}
 	}
 
+	// The same answer by either: the record gone where the keychain serves
+	// this process, nothing deleted where it does not.
+	gone := deleteSeeded(t, byName, "bot", "bot")
+	if deleteSeeded(t, byFingerprint, "bot", record.Fingerprint) != gone {
+		t.Fatal("key delete by fingerprint did not do what it did by name")
+	}
+
 	for _, store := range []string{byName, byFingerprint} {
 		if code, out, _ := run(t, "key", "list", "-store", store, "-format", "ssh"); code != 0 || out != "" {
-			t.Fatalf("the store after the key's life: exit %d: %q", code, out)
+			t.Fatalf("the store after the key's life lists for ssh: exit %d: %q", code, out)
 		}
 	}
 }

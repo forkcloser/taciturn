@@ -7,11 +7,11 @@ are stable; the code refers to them. A number that is missing was a fact or a de
 about something that no longer exists.
 
 **Decided, not yet built.** v0.4.0 makes enclave keys only. The wrapped kind and what
-comes with it (decisions 20 to 27: `-kind`, the P-521 key encrypted to an enclave key, the
-signing thread, the memory scan, the deletion that asks the enclave, and the tests
-Testing names for them) are decided here and are not in the code. The change that
-brings the code removes this paragraph. The core limit of decision 24 is in the code
-after v0.4.0.
+comes with it (decisions 20 to 25 and 27: `-kind`, the P-521 key encrypted to an
+enclave key, the signing thread, the memory scan, and the tests Testing names for them)
+are decided here and are not in the code. The change that brings the code removes this
+paragraph. The core limit of decision 22, and decision 26, the deletion that asks for a
+reference first, are in the code after v0.4.0.
 
 ## Why
 
@@ -355,10 +355,11 @@ at the next request, with no signal and no second copy of the state.
 Deleting a key asks for a reference to its enclave key first. When it is given, the
 keychain item goes, then the record. When no item is there, the record goes and the
 command says so. When the reference is refused, as it is in a sandbox (F26), nothing is
-deleted and the command fails: a wrapped key's record is the key. This binds the binary
-that does it and no other: every release through v0.4.0 holds the access group and
-removes the item on the keychain's word (Threat model). The public key stays registered
-on GitHub until a human removes it, which `key delete` says.
+deleted and the command fails: a wrapped key's record is the key. A build outside the
+signed bundle is given no reference either, and deletes nothing. This binds the binary
+that does it and no other: every release from v0.2.0 through v0.4.0 holds the access
+group and removes the item on the keychain's word (Threat model). The public key stays
+registered on GitHub until a human removes it, which `key delete` says.
 
 A v0.1 store kept the blob of F3 in `<fingerprint>.blob` beside the record. `key import`
 moves such a key into the keychain (F17), proves it with a signature, and only then
@@ -605,7 +606,7 @@ and both will move. What is built so that taciturn follows without being rebuilt
 
 | Adversary | Can | Cannot | Why |
 |---|---|---|---|
-| Code in a session (sandboxed, same uid) | connect to the socket; get signatures within a key's policy; run a binary signed with the access group, on a store, a socket and an audit file of its own; **delete a key's keychain item**, with a release through v0.4.0 or any other such binary that deletes on the keychain's word (F26) | make a key, use one or take one out, with any binary: each needs the enclave (F26, F27); read the store; forward the key | the sandbox, which does not give the enclave's daemon; the policy. Nothing, for the deletion |
+| Code in a session (sandboxed, same uid) | connect to the socket; get signatures within a key's policy; run a binary signed with the access group, on a store, a socket and an audit file of its own; **delete a key's keychain item**, with a release from v0.2.0 through v0.4.0 or any other such binary that deletes on the keychain's word (F26) | make a key, use one or take one out, with any binary: each needs the enclave (F26, F27); read the store; forward the key | the sandbox, which does not give the enclave's daemon; the policy. Nothing, for the deletion |
 | A process of the user outside any sandbox | everything above; drive an allowed client; read the records, and rewrite one, after which the agent signs what the rewritten policy allows; crash the agent with a signal and read its crash report | use a key without the agent (F14); extract an enclave key; decrypt a wrapped key, whose record it can read. Read a wrapped key out of the agent's memory while it signs: expected, not measured here | the access group, the enclave. For the agent's memory, the hardened runtime: the agent carries no `get-task-allow`, and macOS is expected to give its task port to no other process of the user, which the lane's test of it has yet to show (Testing). What the crash report holds is not measured either (Signing) |
 | Code signed by the team with the access group, outside any sandbox | sign with a key, without the agent; **decrypt a wrapped key and take it away** | extract an enclave key | the enclave. Nothing, for a wrapped key: whoever can sign code as the team with the profile has the key |
 | Root on this Mac | everything the user can | extract an enclave key. A wrapped key: not claimed | the enclave. Between root and a wrapped key stand macOS's own protections of a hardened process and of the keychain's access groups, which this design does not measure |
@@ -622,18 +623,19 @@ public half of its enclave key. What it buys is the curve a server sees (F20).
 What F26 leaves open: a session can destroy a key, and can do nothing else with it. A
 key whose item is deleted is gone, an enclave key and a wrapped key alike, and the bot
 stops pushing until a human makes a key and registers it. Nothing is signed and nothing
-leaves the Mac by it. The releases through v0.4.0 are the means: they hold the access
-group, they are signed and public, and they run in a sandbox. Later binaries ask for a
-reference first (decision 26), which a sandbox refuses; that does not take the earlier
-ones back. What does is having no such binary within a session's reach: the earlier
-releases withdrawn from GitHub once the machines are pinned to a later one, and their
-copies removed from each Mac's package store. Their signatures stay good, so a copy kept
-somewhere else still deletes. Moving the keys to an access group that no published
-binary holds would end that too; it is not done, because what it prevents is an outage
-and not a theft. The hardware lane's test bundles are signed for development with the
-same group, and are removed after a run for the same reason. Whether a session can sign code as the team, and so make a binary with the group,
-is not measured. That the sandbox refuses the enclave's daemon is a fact about the
-sandbox of the day and not a promise of it (Testing).
+leaves the Mac by it. The releases from v0.2.0 through v0.4.0 are the means: they hold
+the access group, they are signed and public, and they run in a sandbox. Later binaries
+ask for a reference first (decision 26), which a sandbox refuses; that does not take the
+earlier ones back. What does is having no such binary within a session's reach: the
+earlier releases withdrawn from GitHub once the machines are pinned to a later one, and
+their copies removed from each Mac's package store. Their signatures stay good, so a
+copy kept somewhere else still deletes. Moving the keys to an access group that no
+published binary holds would end that too; it is not done, because what it prevents is
+an outage and not a theft. The hardware lane's test bundles are signed for development
+with the same group, and are removed after a run for the same reason. Whether a session
+can sign code as the team, and so make a binary with the group, is not measured. That
+the sandbox refuses the enclave's daemon is a fact about the sandbox of the day and not
+a promise of it (Testing).
 
 Not addressed, by design: a compromise of the user account outside the sandbox, root, and
 a compromise of the sandbox itself. The policy is a file of the user's: the access group
@@ -809,15 +811,15 @@ Recorded 2026-11-17:
     names both algorithms. And a `wrapped-p521` key of the locked class has signed
     through the agent under a locked screen, by the README's procedure: F27 does not
     have it, and a bot key that does not sign under a locked screen stops every session.
-26. **`key delete` asks for a reference to the key before it deletes, and deletes nothing
-    when it is refused.** A sandbox refuses it (F26), and a wrapped key's record is not
-    lost to a deletion that did not happen. This binds the binaries that carry it. The
-    releases through v0.4.0 delete on the keychain's word, stay signed and public, and
-    the keys stay in the access group they hold: a session can delete a key's item, and
-    the threat model says so. Those releases are withdrawn, and their copies removed
-    from the machines, once a release with this decision is what the machines are pinned
-    to. A new access group was weighed and left: the harm is an outage that a new key
-    ends.
+26. **`key delete` asks for a reference to the key before it deletes, and deletes
+    nothing when it is refused.** A sandbox refuses it (F26), and a wrapped key's record
+    is not lost to a deletion that did not happen. This binds the binaries that carry
+    it. The releases from v0.2.0 through v0.4.0 delete on the keychain's word, stay
+    signed and public, and the keys stay in the access group they hold: a session can
+    delete a key's item, and the threat model says so. Those releases are withdrawn, and
+    their copies removed from the machines, once a release with this decision is what
+    the machines are pinned to. A new access group was weighed and left: the harm is an
+    outage that a new key ends.
 27. **The record holds the encrypted key.** The keychain would put the access group in
     front of it, and would add an item to keep in step with the record. The access group
     already stands in front of the enclave key, without which the encrypted key opens

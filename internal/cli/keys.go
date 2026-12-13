@@ -777,14 +777,16 @@ func keyDelete(loc locations, args []string, stdout, stderr io.Writer) error {
 
 	// The keychain item goes first: a record without its item is a key
 	// doctor reports, an item without its record is a key nothing names.
+	// The record goes only once the keychain has answered for the item,
+	// gone or never there: a process the enclave does not serve, a sandboxed
+	// one or a build outside the signed bundle, deletes nothing
+	// (docs/design.md decision 26).
 	switch err = enclave.Delete(record.Fingerprint); {
 	case err == nil:
 	case errors.Is(err, enclave.ErrNotFound):
 		_, _ = fmt.Fprintf(stderr, "taciturn: %s was not in the keychain\n", record.Fingerprint)
-	case errors.Is(err, enclave.ErrUnavailable):
-		_, _ = fmt.Fprintf(stderr, "taciturn: the keychain item of %s stays: %v\n", record.Fingerprint, err)
 	default:
-		return fmt.Errorf("keychain: %w", err)
+		return fmt.Errorf("%s %s is not deleted, nor its record: %w", record.Name, record.Fingerprint, err)
 	}
 
 	if err = store.Delete(record.Fingerprint); err != nil {

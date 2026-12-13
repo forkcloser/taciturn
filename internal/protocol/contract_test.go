@@ -22,9 +22,11 @@
 //   - OpenSSH PROTOCOL.sshsig: the data signed is the bytes "SSHSIG", the
 //     namespace, a reserved empty string, the hash algorithm and the hash.
 //   - RFC 5656 section 3.1: an ecdsa-sha2-nistp256 public key is the
-//     algorithm name, the identifier "nistp256" and the uncompressed point;
-//     section 3.1.2: its signature is the algorithm name and a string holding
-//     r and s as mpints.
+//     algorithm name, the identifier "nistp256" and the uncompressed point,
+//     and an ecdsa-sha2-nistp521 one the same with "nistp521" (section 10.1);
+//     section 3.1.2: a signature is the algorithm name and a string holding
+//     r and s as mpints; section 6.2.1: the hash signed is SHA-256 on the
+//     first curve and SHA-512 on the second.
 //
 // The package's own rules: every decoder consumes its input exactly, so a
 // truncated field, an overlong length or a trailing byte is ErrInvalid; a
@@ -37,6 +39,11 @@ package protocol_test
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/sha512"
 	"errors"
 	"io"
 	"math/big"
@@ -412,54 +419,139 @@ func TestResponses(t *testing.T) {
 
 // The key and signature encodings are checked against x/crypto/ssh, the
 // implementation every consumer of ours runs: what we emit must parse there
-// and come back equal.
-func TestECDSAP256EncodingsAgreeWithXCrypto(t *testing.T) {
+// and come back equal, for each algorithm.
+func TestECDSAEncodingsAgreeWithXCrypto(t *testing.T) {
 	t.Parallel()
 
-	point := append([]byte{4}, bytes.Repeat([]byte{0x5A}, 64)...)
+	for _, c := range ecdsaCases() {
+		t.Run(c.algorithm, func(t *testing.T) {
+			t.Parallel()
 
-	blob, err := protocol.ECDSAP256PublicKey(point)
-	if err != nil {
-		t.Fatal(err)
+			point := c.pointOf(0x5A)
+			width := (c.pointSize - 1) / 2
+
+			blob, err := protocol.ECDSAPublicKey(c.algorithm, point)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			want := ssh.Marshal(struct {
+				Name, Curve string
+				Point       []byte
+			}{c.algorithm, c.curve, point})
+			if !bytes.Equal(blob, want) {
+				t.Fatalf("public key blob differs from x/crypto's:\n%x\n%x", blob, want)
+			}
+
+			for _, bad := range [][]byte{
+				nil,
+				point[:c.pointSize-1],
+				append([]byte{2}, point[1:]...),
+				append(append([]byte{}, point...), 0),
+			} {
+				if _, err = protocol.ECDSAPublicKey(c.algorithm, bad); !errors.Is(err, protocol.ErrInvalid) {
+					t.Fatalf("point %x: %v", bad, err)
+				}
+			}
+
+			// A high bit set in a value of the coordinate's width: a
+			// leading zero is due.
+			r := new(big.Int).SetBytes(bytes.Repeat([]byte{0xFF}, width))
+			s := big.NewInt(1)
+
+			sigBlob, err := protocol.ECDSASignature(c.algorithm, r, s)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			wantSig := ssh.Marshal(ssh.Signature{
+				Format: c.algorithm,
+				Blob:   ssh.Marshal(struct{ R, S *big.Int }{r, s}),
+			})
+			if !bytes.Equal(sigBlob, wantSig) {
+				t.Fatalf("signature blob differs from x/crypto's:\n%x\n%x", sigBlob, wantSig)
+			}
+
+			zero, err := protocol.ECDSASignature(c.algorithm, big.NewInt(0), big.NewInt(0))
+			if err != nil || !bytes.Equal(zero, cat(str([]byte(c.algorithm)), str(cat(str(nil), str(nil))))) {
+				t.Fatalf("zero mpints: %x %v", zero, err)
+			}
+
+			if _, err = protocol.ECDSASignature(c.algorithm, big.NewInt(-1), s); !errors.Is(err, protocol.ErrInvalid) {
+				t.Fatalf("negative r: %v", err)
+			}
+
+			if _, err = protocol.ECDSASignature(c.algorithm, r, big.NewInt(-1)); !errors.Is(err, protocol.ErrInvalid) {
+				t.Fatalf("negative s: %v", err)
+			}
+		})
 	}
+}
 
-	want := ssh.Marshal(struct {
-		Name, Curve string
-		Point       []byte
-	}{protocol.AlgorithmECDSAP256, "nistp256", point})
-	if !bytes.Equal(blob, want) {
-		t.Fatalf("public key blob differs from x/crypto's:\n%x\n%x", blob, want)
-	}
+// A real key of each curve signs, and what the package makes of its public
+// half and of its signature is a key x/crypto parses and a signature it
+// verifies, with the hash RFC 5656 fixes for the curve: the two blobs are
+// what a server takes, not only what an encoder agrees with.
+func TestECDSAKeysAndSignaturesVerifyInXCrypto(t *testing.T) {
+	t.Parallel()
 
-	for _, bad := range [][]byte{nil, point[:64], append([]byte{2}, point[1:]...), append(point, 0)} {
-		if _, err = protocol.ECDSAP256PublicKey(bad); !errors.Is(err, protocol.ErrInvalid) {
-			t.Fatalf("point %x: %v", bad, err)
-		}
-	}
+	message := []byte("the data a client asks the agent to sign")
+	digest256, digest512 := sha256.Sum256(message), sha512.Sum512(message)
 
-	r := new(big.Int).SetBytes(bytes.Repeat([]byte{0xFF}, 32)) // high bit set: a leading zero is due
-	s := big.NewInt(1)
+	for _, c := range []struct {
+		algorithm string
+		curve     elliptic.Curve
+		digest    []byte
+	}{
+		{protocol.AlgorithmECDSAP256, elliptic.P256(), digest256[:]},
+		{protocol.AlgorithmECDSAP521, elliptic.P521(), digest512[:]},
+	} {
+		t.Run(c.algorithm, func(t *testing.T) {
+			t.Parallel()
 
-	sigBlob, err := protocol.ECDSAP256Signature(r, s)
-	if err != nil {
-		t.Fatal(err)
-	}
+			private, err := ecdsa.GenerateKey(c.curve, rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	wantSig := ssh.Marshal(ssh.Signature{
-		Format: protocol.AlgorithmECDSAP256,
-		Blob:   ssh.Marshal(struct{ R, S *big.Int }{r, s}),
-	})
-	if !bytes.Equal(sigBlob, wantSig) {
-		t.Fatalf("signature blob differs from x/crypto's:\n%x\n%x", sigBlob, wantSig)
-	}
+			point, err := private.PublicKey.Bytes()
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	zero, err := protocol.ECDSAP256Signature(big.NewInt(0), big.NewInt(0))
-	if err != nil || !bytes.Equal(zero, cat(str([]byte(protocol.AlgorithmECDSAP256)), str(cat(str(nil), str(nil))))) {
-		t.Fatalf("zero mpints: %x %v", zero, err)
-	}
+			blob, err := protocol.ECDSAPublicKey(c.algorithm, point)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	if _, err = protocol.ECDSAP256Signature(big.NewInt(-1), s); !errors.Is(err, protocol.ErrInvalid) {
-		t.Fatalf("negative r: %v", err)
+			public, err := ssh.ParsePublicKey(blob)
+			if err != nil || public.Type() != c.algorithm {
+				t.Fatalf("x/crypto on the public key blob: %v", err)
+			}
+
+			r, s, err := ecdsa.Sign(rand.Reader, private, c.digest)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			sigBlob, err := protocol.ECDSASignature(c.algorithm, r, s)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var signature ssh.Signature
+			if err = ssh.Unmarshal(sigBlob, &signature); err != nil {
+				t.Fatalf("x/crypto on the signature blob: %v", err)
+			}
+
+			if err = public.Verify(message, &signature); err != nil {
+				t.Fatalf("x/crypto does not verify: %v", err)
+			}
+
+			if err = public.Verify(append([]byte("not "), message...), &signature); err == nil {
+				t.Fatal("x/crypto verifies the signature over another message")
+			}
+		})
 	}
 }
 

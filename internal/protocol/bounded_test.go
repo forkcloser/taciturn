@@ -18,13 +18,28 @@ type decoder struct {
 }
 
 func decoders() []decoder {
-	return []decoder{
+	all := []decoder{
 		{"sign request", signReq, func(b []byte) error { _, err := protocol.ParseSignRequest(b); return err }},
 		{"session bind", bindBody, func(b []byte) error { _, err := protocol.ParseSessionBind(b); return err }},
 		{"userauth", userauth, func(b []byte) error { _, err := protocol.ParseUserauthRequest(b); return err }},
 		{"sshsig", sshsig, func(b []byte) error { _, err := protocol.ParseSSHSigRequest(b); return err }},
 	}
+
+	// The one decoder of public keys, over a blob of each algorithm built
+	// by hand as the RFC lays it out.
+	for _, c := range ecdsaCases() {
+		all = append(all, decoder{
+			publicKeyDecoder + c.algorithm,
+			cat(str([]byte(c.algorithm)), str([]byte(c.curve)), str(c.pointOf(0x66))),
+			func(b []byte) error { _, _, err := protocol.ECDSAPublicKeyPoint(b); return err },
+		})
+	}
+
+	return all
 }
+
+// publicKeyDecoder starts the name of a public key decoder in the table.
+const publicKeyDecoder = "public key, "
 
 // Every proper prefix of a valid encoding is truncated inside some field,
 // and the empty input is the first of them; every extension by one byte is
@@ -96,7 +111,7 @@ func lengthFieldOffsets(valid []byte) []int {
 		switch d.name {
 		case "sign request":
 			offsets = walkStrings(valid, 0, 2)
-		case "session bind":
+		case "session bind", publicKeyDecoder + "ecdsa-sha2-nistp256", publicKeyDecoder + "ecdsa-sha2-nistp521":
 			offsets = walkStrings(valid, 0, 3)
 		case "userauth":
 			offsets = walkStrings(valid, 0, 1)

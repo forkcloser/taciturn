@@ -387,50 +387,52 @@ func TestQueryAndKeyBlobsReadBackByXCrypto(t *testing.T) {
 		t.Fatalf("%d bytes after the last name", len(rest))
 	}
 
-	point := append([]byte{4}, fill(64, 31)...)
+	for _, c := range ecdsaCases() {
+		point := append([]byte{4}, fill(c.pointSize-1, 31)...)
+		width := (c.pointSize - 1) / 2
 
-	blob, err := protocol.ECDSAP256PublicKey(point)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var key wirePublicKey
-	if keyErr := ssh.Unmarshal(
-		blob,
-		&key,
-	); keyErr != nil || key.Algorithm != "ecdsa-sha2-nistp256" ||
-		key.Curve != "nistp256" ||
-		!bytes.Equal(key.Point, point) {
-		t.Fatalf("public key blob: %v %+v", keyErr, key)
-	}
-
-	back, err := protocol.ECDSAP256PublicKeyPoint(ssh.Marshal(key))
-	if err != nil || !bytes.Equal(back, point) {
-		t.Fatalf("point from x/crypto's encoding: %v %x", err, back)
-	}
-
-	// Every mpint shape: zero, a high bit set (a leading zero is due), a
-	// value under 256 and one of full width, read back by x/crypto's
-	// *big.Int unmarshalling, which refuses an unnecessary leading zero.
-	for _, pair := range [][2]*big.Int{
-		{big.NewInt(0), big.NewInt(0)},
-		{big.NewInt(1), big.NewInt(255)},
-		{new(big.Int).SetBytes(fill(32, 0x80)), new(big.Int).SetBytes(fill(32, 0x01))},
-		{new(big.Int).SetBytes(bytes.Repeat([]byte{0xFF}, 32)), new(big.Int).SetBytes(bytes.Repeat([]byte{0x7F}, 32))},
-	} {
-		sigBlob, sigErr := protocol.ECDSAP256Signature(pair[0], pair[1])
-		if sigErr != nil {
-			t.Fatal(sigErr)
+		blob, err := protocol.ECDSAPublicKey(c.algorithm, point)
+		if err != nil {
+			t.Fatal(err)
 		}
 
-		var sig ssh.Signature
-		if err := ssh.Unmarshal(sigBlob, &sig); err != nil || sig.Format != "ecdsa-sha2-nistp256" {
-			t.Fatalf("signature blob: %v %+v", err, sig)
+		var key wirePublicKey
+		if keyErr := ssh.Unmarshal(blob, &key); keyErr != nil || key.Algorithm != c.algorithm ||
+			key.Curve != c.curve || !bytes.Equal(key.Point, point) {
+			t.Fatalf("public key blob: %v %+v", keyErr, key)
 		}
 
-		var rs struct{ R, S *big.Int }
-		if err := ssh.Unmarshal(sig.Blob, &rs); err != nil || rs.R.Cmp(pair[0]) != 0 || rs.S.Cmp(pair[1]) != 0 {
-			t.Fatalf("r, s from %v: %v %v %v", pair, err, rs.R, rs.S)
+		algorithm, back, err := protocol.ECDSAPublicKeyPoint(ssh.Marshal(key))
+		if err != nil || algorithm != c.algorithm || !bytes.Equal(back, point) {
+			t.Fatalf("point from x/crypto's encoding: %v %q %x", err, algorithm, back)
+		}
+
+		// Every mpint shape: zero, a high bit set (a leading zero is due), a
+		// value under 256 and one of full width, read back by x/crypto's
+		// *big.Int unmarshalling, which refuses an unnecessary leading zero.
+		for _, pair := range [][2]*big.Int{
+			{big.NewInt(0), big.NewInt(0)},
+			{big.NewInt(1), big.NewInt(255)},
+			{new(big.Int).SetBytes(fill(width, 0x80)), new(big.Int).SetBytes(fill(width, 0x01))},
+			{
+				new(big.Int).SetBytes(bytes.Repeat([]byte{0xFF}, width)),
+				new(big.Int).SetBytes(bytes.Repeat([]byte{0x7F}, width)),
+			},
+		} {
+			sigBlob, sigErr := protocol.ECDSASignature(c.algorithm, pair[0], pair[1])
+			if sigErr != nil {
+				t.Fatal(sigErr)
+			}
+
+			var sig ssh.Signature
+			if err := ssh.Unmarshal(sigBlob, &sig); err != nil || sig.Format != c.algorithm {
+				t.Fatalf("signature blob: %v %+v", err, sig)
+			}
+
+			var rs struct{ R, S *big.Int }
+			if err := ssh.Unmarshal(sig.Blob, &rs); err != nil || rs.R.Cmp(pair[0]) != 0 || rs.S.Cmp(pair[1]) != 0 {
+				t.Fatalf("r, s from %v: %v %v %v", pair, err, rs.R, rs.S)
+			}
 		}
 	}
 }

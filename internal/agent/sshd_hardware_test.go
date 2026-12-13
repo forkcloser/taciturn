@@ -66,8 +66,9 @@ type sshd struct {
 }
 
 // startSSHD runs sshd -D as this user with a fresh ed25519 host key and
-// the authorized keys file given, and returns once it answers on its port.
-func startSSHD(t *testing.T, root, authorizedKeys string) sshd {
+// the authorized keys file given, taking the one algorithm for a user's
+// key, and returns once it answers on its port.
+func startSSHD(t *testing.T, root, authorizedKeys, algorithm string) sshd {
 	t.Helper()
 
 	dir := shortDir(t)
@@ -100,7 +101,7 @@ func startSSHD(t *testing.T, root, authorizedKeys string) sshd {
 		"AuthorizedKeysFile " + strconv.Quote(authorizedKeys),
 		"StrictModes no",
 		"PubkeyAuthentication yes",
-		"PubkeyAcceptedAlgorithms " + protocol.AlgorithmECDSAP256,
+		"PubkeyAcceptedAlgorithms " + algorithm,
 		"PasswordAuthentication no",
 		"KbdInteractiveAuthentication no",
 		"AllowAgentForwarding yes",
@@ -188,10 +189,11 @@ func freePort(t *testing.T) string {
 // source: no user configuration, no identity file but the agent key's
 // public half, and the server's host key pinned per run.
 type sshClient struct {
-	root     string
-	socket   string
-	pubFile  string
-	username string
+	root      string
+	socket    string
+	pubFile   string
+	username  string
+	algorithm string
 }
 
 // run connects to the server and runs the command, with or without the
@@ -214,7 +216,7 @@ func (c sshClient) run(t *testing.T, server sshd, forward bool, command ...strin
 		"-i", c.pubFile,
 		"-o", "UserKnownHostsFile=" + knownHostsFor(t, shortDir(t), server),
 		"-o", "StrictHostKeyChecking=yes",
-		"-o", "PubkeyAcceptedAlgorithms=" + protocol.AlgorithmECDSAP256,
+		"-o", "PubkeyAcceptedAlgorithms=" + c.algorithm,
 		"-o", "PreferredAuthentications=publickey",
 		"-o", "BatchMode=yes",
 		"-o", "ForwardAgent=" + forwarding,
@@ -290,23 +292,7 @@ func last(t *testing.T, logged *records, request string) map[string]any {
 
 func TestLocalSSHD(t *testing.T) {
 	t.Parallel()
-
-	if !enclave.Available() {
-		t.Skip("no Secure Enclave reachable from this process")
-	}
-
-	if _, err := enclave.AccessGroup(); err != nil {
-		t.Skipf("no keychain access group, the test binary is not in the signed bundle: %v", err)
-	}
-
-	root := openSSHRoot(t)
-
-	me, err := user.Current()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	r, logged := startLogged(t)
+	requireHardware(t)
 
 	made, err := enclave.Generate(enclave.ClassAfterFirstUnlock)
 	if err != nil {
@@ -319,6 +305,45 @@ func TestLocalSSHD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	localSSHD(t, public, nil, made.Store)
+}
+
+// The same with a wrapped key: OpenSSH's own client and server, held to
+// ecdsa-sha2-nistp521, on signatures the agent's process made.
+func TestLocalSSHDWithAWrappedKey(t *testing.T) {
+	t.Parallel()
+	requireHardware(t)
+
+	made, err := enclave.GenerateWrapped(enclave.ClassAfterFirstUnlock)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer made.Close()
+
+	public, err := protocol.ECDSAPublicKey(protocol.AlgorithmECDSAP521, made.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	localSSHD(t, public, made.Encrypted(), made.Store)
+}
+
+// localSSHD serves the key whose public blob and, for a wrapped key,
+// encrypted key are given, once keep has put its enclave key in the
+// keychain, and logs in to servers that take that key's algorithm alone.
+func localSSHD(t *testing.T, public, encrypted []byte, keep func(label string) error) {
+	t.Helper()
+
+	root := openSSHRoot(t)
+
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r, logged := startLogged(t)
 
 	parsed, err := ssh.ParsePublicKey(public)
 	if err != nil {
@@ -333,8 +358,8 @@ func TestLocalSSHD(t *testing.T) {
 	}
 
 	// Two servers: the policy names the first's host key, not the second's.
-	allowed := startSSHD(t, root, pubFile)
-	other := startSSHD(t, root, pubFile)
+	allowed := startSSHD(t, root, pubFile, parsed.Type())
+	other := startSSHD(t, root, pubFile, parsed.Type())
 
 	record := botKey(t, "bot", policy.Policy{
 		Destinations: []policy.Destination{
@@ -344,8 +369,9 @@ func TestLocalSSHD(t *testing.T) {
 	})
 	record.PublicKey = public
 	record.Fingerprint = protocol.Fingerprint(public)
+	record.EncryptedKey = encrypted
 
-	if err = made.Store(record.Fingerprint); err != nil {
+	if err = keep(record.Fingerprint); err != nil {
 		t.Fatal(err)
 	}
 
@@ -355,7 +381,9 @@ func TestLocalSSHD(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	client := sshClient{root: root, socket: r.socket, pubFile: pubFile, username: me.Username}
+	client := sshClient{
+		root: root, socket: r.socket, pubFile: pubFile, username: me.Username, algorithm: parsed.Type(),
+	}
 
 	// The legs run in order, each reading the records the one before left.
 	allowedDestination(t, client, allowed, logged)

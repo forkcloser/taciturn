@@ -11,22 +11,13 @@ import (
 )
 
 // The allowed path, end to end, on the hardware and from the signed
-// bundle: a key made in the enclave, stored in the keychain under its
-// fingerprint, its record written, served, bound, signed for, and the
-// signature verified by x/crypto against the public key the agent listed.
+// bundle, for a key of each kind: made, its enclave key stored in the
+// keychain under the fingerprint of the key the agent serves, its record
+// written, served, bound, signed for, and the signature verified by
+// x/crypto against the public key the agent listed.
 func TestSignEndToEnd(t *testing.T) {
 	t.Parallel()
-
-	if !enclave.Available() {
-		t.Skip("no Secure Enclave reachable from this process")
-	}
-
-	if _, err := enclave.AccessGroup(); err != nil {
-		t.Skipf("no keychain access group, the test binary is not in the signed bundle: %v", err)
-	}
-
-	r, log := logged(t, agent.Config{})
-	h := newHost(t)
+	requireHardware(t)
 
 	made, err := enclave.Generate(enclave.ClassAfterFirstUnlock)
 	if err != nil {
@@ -40,11 +31,56 @@ func TestSignEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	signEndToEnd(t, public, nil, made.Store)
+}
+
+func TestSignEndToEndWithAWrappedKey(t *testing.T) {
+	t.Parallel()
+	requireHardware(t)
+
+	made, err := enclave.GenerateWrapped(enclave.ClassAfterFirstUnlock)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer made.Close()
+
+	public, err := protocol.ECDSAPublicKey(protocol.AlgorithmECDSAP521, made.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	signEndToEnd(t, public, made.Encrypted(), made.Store)
+}
+
+func requireHardware(t *testing.T) {
+	t.Helper()
+
+	if !enclave.Available() {
+		t.Skip("no Secure Enclave reachable from this process")
+	}
+
+	if _, err := enclave.AccessGroup(); err != nil {
+		t.Skipf("no keychain access group, the test binary is not in the signed bundle: %v", err)
+	}
+}
+
+// signEndToEnd serves the key whose public blob and, for a wrapped key,
+// encrypted key are given, once keep has put its enclave key in the
+// keychain under the label it is handed.
+func signEndToEnd(t *testing.T, public, encrypted []byte, keep func(label string) error) {
+	t.Helper()
+
+	r, log := logged(t, agent.Config{})
+	h := newHost(t)
+
 	record := botKey(t, "bot", github(h))
 	record.PublicKey = public
 	record.Fingerprint = protocol.Fingerprint(public)
+	record.EncryptedKey = encrypted
 
-	if err = made.Store(record.Fingerprint); err != nil {
+	err := keep(record.Fingerprint)
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -61,6 +97,10 @@ func TestSignEndToEnd(t *testing.T) {
 		t.Fatalf("list: %v %v", keys, err)
 	}
 
+	if keys[0].Type() != record.Algorithm() {
+		t.Fatalf("the key is listed as %s, and its record says %s", keys[0].Type(), record.Algorithm())
+	}
+
 	if _, err = client.Extension(protocol.ExtensionSessionBind, h.bind(t, sessionID(), false)); err != nil {
 		t.Fatal(err)
 	}
@@ -70,6 +110,10 @@ func TestSignEndToEnd(t *testing.T) {
 	signature, err := client.Sign(keys[0], data)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
+	}
+
+	if signature.Format != record.Algorithm() {
+		t.Fatalf("a signature in the form %s from a key that speaks %s", signature.Format, record.Algorithm())
 	}
 
 	if err = keys[0].Verify(data, signature); err != nil {

@@ -3,6 +3,7 @@ package cli_test
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"net"
 	"os"
 	"os/exec"
@@ -117,11 +118,14 @@ func TestCommandsRefuseBadArguments(t *testing.T) {
 		want string
 	}{
 		"create without a name":    {[]string{"key", "create"}, 1, "a key name is required"},
-		"create with a bad use":    {[]string{"key", "create", "new", "-store", store, "-use", "sometimes", "-peers", "any"}, 1, "-use must be"},
-		"create with a bad name":   {[]string{"key", "create", "-new", "-use", "locked"}, 1, "a key name is required"},
-		"create with a bad peer":   {[]string{"key", "create", "new", "-store", store, "-use", "locked", "-peers", "any,path=relative"}, 1, "invalid peer entry"},
-		"create with a taken name": {[]string{"key", "create", "b/d", "-store", store, "-use", "locked", "-peers", "any"}, 1, "invalid key record"},
-		"create on no store":       {[]string{"key", "create", "new", "-store", notAStore, "-use", "locked", "-peers", "any"}, 1, "key store"},
+		"create without a kind":    {[]string{"key", "create", "new", "-store", store, "-use", "locked", "-peers", "any"}, 1, "-kind must be enclave-p256 or wrapped-p521"},
+		"create with a bad kind":   {[]string{"key", "create", "new", "-store", store, "-kind", "wrapped-p256", "-use", "locked", "-peers", "any"}, 1, "-kind must be enclave-p256 or wrapped-p521"},
+		"create with a bad use":    {[]string{"key", "create", "new", "-store", store, "-kind", "enclave-p256", "-use", "sometimes", "-peers", "any"}, 1, "-use must be"},
+		"create with a bad name":   {[]string{"key", "create", "-new", "-kind", "enclave-p256", "-use", "locked"}, 1, "a key name is required"},
+		"create with a bad peer":   {[]string{"key", "create", "new", "-store", store, "-kind", "wrapped-p521", "-use", "locked", "-peers", "any,path=relative"}, 1, "invalid peer entry"},
+		"create with a taken name": {[]string{"key", "create", "b/d", "-store", store, "-kind", "enclave-p256", "-use", "locked", "-peers", "any"}, 1, "invalid key record"},
+		"create on no store":       {[]string{"key", "create", "new", "-store", notAStore, "-kind", "wrapped-p521", "-use", "locked", "-peers", "any"}, 1, "key store"},
+		"rotate with a bad kind":   {[]string{"key", "rotate", "bot", "-store", store, "-kind", "p521"}, 1, "-kind must be enclave-p256 or wrapped-p521"},
 		"agent on no store": {
 			[]string{"agent", "-store", notAStore, "-socket", filepath.Join(scratch, "a.sock"), "-audit", filepath.Join(scratch, "audit.log")},
 			1, "key store",
@@ -275,6 +279,8 @@ func TestUsageSaysWhatTheCommandsTake(t *testing.T) {
 		"taciturn log [-follow] [-json] [-key NAME] [-audit FILE]",
 		"taciturn version | help",
 		"taciturn key show NAME [-format console|json]",
+		"taciturn key create NAME -kind enclave-p256|wrapped-p521 -use locked|unlocked -peers ENTRY[,ENTRY]",
+		"taciturn key rotate NAME [-kind KIND]",
 		"its name or its SHA256: fingerprint",
 		"The key commands, agent and doctor take -store DIR; agent, status and doctor\ntake -socket PATH.",
 	} {
@@ -467,6 +473,16 @@ func TestDoctor(t *testing.T) {
 		}
 	}
 
+	// A wrapped key is proved as its kind signs, which needs the enclave
+	// as much.
+	wrappedStore, wrapped := seedWrapped(t, "bot")
+	if _, out, _ = run(t, "doctor", "-store", wrappedStore, "-socket", absent); !strings.Contains(
+		out,
+		"FAIL key bot "+wrapped.Fingerprint+": signing: ",
+	) {
+		t.Fatalf("doctor on a wrapped key:\n%s", out)
+	}
+
 	// A v0.1 blob file still in the store is a finding of its own.
 	if err := os.WriteFile(filepath.Join(store, "leftover.blob"), []byte{1}, 0o600); err != nil {
 		t.Fatal(err)
@@ -498,6 +514,37 @@ func TestDoctor(t *testing.T) {
 	_, out, _ = run(t, "doctor", "-store", file, "-socket", absent)
 	if !strings.Contains(out, "FAIL key store "+file+": ") || strings.Contains(out, "key store readable") {
 		t.Fatalf("doctor on what is not a store:\n%s", out)
+	}
+}
+
+// Rotating needs the enclave too, for a successor of either kind: where it
+// cannot be reached the command says so, and the key keeps its name.
+func TestRotateWithoutTheEnclave(t *testing.T) {
+	t.Parallel()
+
+	if enclave.Available() {
+		t.Skip("the enclave answers: this process is outside the sandbox")
+	}
+
+	for name, seeded := range map[string]func(*testing.T, string) (string, keystore.Record){
+		"an enclave key": seed,
+		"a wrapped key":  seedWrapped,
+	} {
+		store, record := seeded(t, "bot")
+
+		for _, flags := range [][]string{nil, {"-kind", "enclave-p256"}, {"-kind", "wrapped-p521"}} {
+			code, out, errOut := run(t, append([]string{"key", "rotate", "bot", "-store", store}, flags...)...)
+			// The enclave's own refusal, which the refusal of a kind does
+			// not say.
+			if code != 1 || out != "" || !strings.Contains(errOut, enclave.ErrUnavailable.Error()) {
+				t.Fatalf("rotating %s %v: exit %d: %q %q", name, flags, code, out, errOut)
+			}
+		}
+
+		want := record.Algorithm() + " " + base64.StdEncoding.EncodeToString(record.PublicKey) + " bot\n"
+		if code, out, _ := run(t, "key", "list", "-store", store, "-format", "ssh"); code != 0 || out != want {
+			t.Fatalf("%s after the refused rotations: exit %d: %q", name, code, out)
+		}
 	}
 }
 

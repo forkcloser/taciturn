@@ -20,7 +20,6 @@ import (
 	"github.com/forkcloser/taciturn/internal/enclave"
 	"github.com/forkcloser/taciturn/internal/keystore"
 	"github.com/forkcloser/taciturn/internal/launchd"
-	"github.com/forkcloser/taciturn/internal/protocol"
 )
 
 const (
@@ -315,24 +314,6 @@ func describeErr(err error) string {
 	}
 
 	return ": " + err.Error()
-}
-
-// checkKey loads a key from the keychain, checks it against its public key,
-// and proves it with a signature.
-func checkKey(record keystore.Record) error {
-	point, err := protocol.ECDSAP256PublicKeyPoint(record.PublicKey)
-	if err != nil {
-		return fmt.Errorf("stored public key: %w", err)
-	}
-
-	key, err := enclave.Load(record.Fingerprint, point)
-	if err != nil {
-		return fmt.Errorf("keychain: %w", err)
-	}
-
-	defer key.Close()
-
-	return proveKey(key, record)
 }
 
 // auditRecord is the shape of a line the agent writes, as far as the log

@@ -4,10 +4,12 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -24,6 +26,7 @@ import (
 
 var (
 	errName           = errors.New("a key name is required")
+	errKind           = errors.New("-kind must be enclave-p256 or wrapped-p521")
 	errClass          = errors.New("-use must be locked or unlocked")
 	errConfirm        = errors.New("deletion needs -yes")
 	errRetired        = errors.New("key is retired")
@@ -32,6 +35,13 @@ var (
 	errPeerEntry      = errors.New("invalid peer entry")
 	errPeers          = errors.New("-peers is required: who may ask this key to sign, and nothing is assumed")
 	errSignatureCheck = errors.New("the key's signature does not verify against its public key")
+	errNoKind         = errors.New("a key of no kind this taciturn signs with")
+)
+
+// The kinds of key as the command line names them (docs/design.md, "Keys").
+const (
+	kindEnclaveP256 = "enclave-p256"
+	kindWrappedP521 = "wrapped-p521"
 )
 
 // The access classes as the command line names them.
@@ -113,6 +123,11 @@ func keyCreate(loc locations, args []string, stdout, stderr io.Writer) error {
 
 	set := flagSet("key create", stderr)
 	storePath := storeFlag(set, loc)
+	kind := set.String(
+		"kind",
+		"",
+		"enclave-p256: the enclave holds and signs; wrapped-p521: a P-521 key encrypted to an enclave key; required",
+	)
 	use := set.String(
 		"use",
 		"",
@@ -128,7 +143,13 @@ func keyCreate(loc locations, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	class, enclaveClass, err := classOf(*use)
+	// The kind is the creator's statement, as the class and the peers are:
+	// there is no default for a release to change (docs/design.md, decision 24).
+	if err = validKind(*kind); err != nil {
+		return err
+	}
+
+	class, err := classOf(*use)
 	if err != nil {
 		return err
 	}
@@ -155,7 +176,7 @@ func keyCreate(loc locations, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	record, err := createKey(store, name, class, enclaveClass, policy.Policy{Peers: allowed})
+	record, err := createKey(store, name, *kind, class, policy.Policy{Peers: allowed})
 	if err != nil {
 		return err
 	}
@@ -172,17 +193,17 @@ func keyCreate(loc locations, args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// createKey makes a key in the enclave, stores it in the keychain under its
-// fingerprint, and writes its record; a record the store refuses takes the
-// keychain item down with it, so nothing half exists.
+// createKey makes a key of the kind, stores its enclave key in the keychain
+// under the fingerprint of the key the agent will serve, and writes its
+// record; a record the store refuses takes the keychain item down with it,
+// so nothing half exists.
 func createKey(
 	store *keystore.Store,
-	name string,
+	name, kind string,
 	class keystore.Class,
-	enclaveClass enclave.Class,
 	pol policy.Policy,
 ) (keystore.Record, error) {
-	record, key, err := generate(name, class, enclaveClass, pol)
+	record, key, err := generate(name, kind, class, pol)
 	if err != nil {
 		return keystore.Record{}, err
 	}
@@ -209,14 +230,36 @@ func createKey(
 	return record, nil
 }
 
-func classOf(use string) (keystore.Class, enclave.Class, error) {
+func validKind(kind string) error {
+	if kind != kindEnclaveP256 && kind != kindWrappedP521 {
+		return errKind
+	}
+
+	return nil
+}
+
+// kindOf is the kind of a key the store holds, read from its record as the
+// store reads it: nothing in the record names it (docs/design.md, decision
+// 20).
+func kindOf(record keystore.Record) string {
+	switch record.Algorithm() {
+	case protocol.AlgorithmECDSAP256:
+		return kindEnclaveP256
+	case protocol.AlgorithmECDSAP521:
+		return kindWrappedP521
+	default:
+		return ""
+	}
+}
+
+func classOf(use string) (keystore.Class, error) {
 	switch use {
 	case useLocked:
-		return keystore.ClassAfterFirstUnlock, enclave.ClassAfterFirstUnlock, nil
+		return keystore.ClassAfterFirstUnlock, nil
 	case useUnlocked:
-		return keystore.ClassWhenUnlocked, enclave.ClassWhenUnlocked, nil
+		return keystore.ClassWhenUnlocked, nil
 	default:
-		return "", 0, errClass
+		return "", errClass
 	}
 }
 
@@ -228,20 +271,47 @@ func enclaveClassOf(class keystore.Class) enclave.Class {
 	return enclave.ClassAfterFirstUnlock
 }
 
-// generate makes a key in the enclave and the record for it; the key comes
-// back open, the caller's to store and close.
+// enclaveKey is the enclave key of a key just made, of either kind: the
+// key itself, or the one a wrapped key is encrypted to. It is in this
+// process alone until it is stored.
+type enclaveKey interface {
+	Store(label string) error
+	Close()
+}
+
+// generate makes a key of the kind and the record for it; the enclave key
+// comes back open, the caller's to store and close.
 func generate(
-	name string,
+	name, kind string,
 	class keystore.Class,
-	enclaveClass enclave.Class,
 	pol policy.Policy,
-) (keystore.Record, *enclave.Key, error) {
-	key, err := enclave.Generate(enclaveClass)
-	if err != nil {
-		return keystore.Record{}, nil, fmt.Errorf("enclave: %w", err)
+) (keystore.Record, enclaveKey, error) {
+	var (
+		key              enclaveKey
+		algorithm        string
+		point, encrypted []byte
+	)
+
+	switch kind {
+	case kindEnclaveP256:
+		made, err := enclave.Generate(enclaveClassOf(class))
+		if err != nil {
+			return keystore.Record{}, nil, fmt.Errorf("enclave: %w", err)
+		}
+
+		key, algorithm, point = made, protocol.AlgorithmECDSAP256, made.Public()
+	case kindWrappedP521:
+		made, err := enclave.GenerateWrapped(enclaveClassOf(class))
+		if err != nil {
+			return keystore.Record{}, nil, fmt.Errorf("enclave: %w", err)
+		}
+
+		key, algorithm, point, encrypted = made, protocol.AlgorithmECDSAP521, made.Public(), made.Encrypted()
+	default:
+		return keystore.Record{}, nil, errKind
 	}
 
-	public, err := protocol.ECDSAP256PublicKey(key.Public())
+	public, err := protocol.ECDSAPublicKey(algorithm, point)
 	if err != nil {
 		key.Close()
 
@@ -249,40 +319,85 @@ func generate(
 	}
 
 	record := keystore.Record{
-		Fingerprint: protocol.Fingerprint(public),
-		Name:        name,
-		PublicKey:   public,
-		Class:       class,
-		Created:     time.Now().UTC(),
-		Policy:      pol,
+		Fingerprint:  protocol.Fingerprint(public),
+		Name:         name,
+		PublicKey:    public,
+		EncryptedKey: encrypted,
+		Class:        class,
+		Created:      time.Now().UTC(),
+		Policy:       pol,
 	}
 
 	return record, key, nil
 }
 
-// proveKey signs a test message with the key and verifies the signature
-// against the public key the record carries: the check `key import` runs
-// before it lets a blob go, and doctor runs on every key.
-func proveKey(key *enclave.Key, record keystore.Record) error {
+// checkKey signs with a key as its kind signs, the way the agent does, and
+// proves the signature: an enclave key is loaded from the keychain and
+// checked against its public key; a wrapped key is decrypted by its
+// enclave key for this one signature (docs/design.md, "Signing").
+func checkKey(record keystore.Record) error {
+	algorithm, point, err := protocol.ECDSAPublicKeyPoint(record.PublicKey)
+	if err != nil {
+		return fmt.Errorf("stored public key: %w", err)
+	}
+
+	switch algorithm {
+	case protocol.AlgorithmECDSAP256:
+		key, err := enclave.Load(record.Fingerprint, point)
+		if err != nil {
+			return fmt.Errorf("keychain: %w", err)
+		}
+
+		defer key.Close()
+
+		return proveKey(record, key.Sign)
+	case protocol.AlgorithmECDSAP521:
+		return proveKey(record, func(message []byte) (*big.Int, *big.Int, error) {
+			return enclave.SignWrapped(record.Fingerprint, point, record.EncryptedKey, message)
+		})
+	default:
+		return fmt.Errorf("%w: %s", errNoKind, algorithm)
+	}
+}
+
+// proveKey has a test message signed and verifies the signature against
+// the public key the record carries, in the record's algorithm: the check
+// `key import` runs before it lets a blob go, and doctor runs on every key.
+func proveKey(record keystore.Record, sign func(message []byte) (sigR, sigS *big.Int, err error)) error {
 	message := []byte("taciturn key check " + record.Fingerprint)
 
-	sigR, sigS, err := key.Sign(message)
+	sigR, sigS, err := sign(message)
 	if err != nil {
 		return fmt.Errorf("signing: %w", err)
 	}
 
-	point, err := protocol.ECDSAP256PublicKeyPoint(record.PublicKey)
+	algorithm, point, err := protocol.ECDSAPublicKeyPoint(record.PublicKey)
 	if err != nil {
 		return fmt.Errorf("stored public key: %w", err)
 	}
 
-	public, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), point)
+	var (
+		curve  elliptic.Curve
+		digest []byte
+	)
+
+	switch algorithm {
+	case protocol.AlgorithmECDSAP256:
+		sum := sha256.Sum256(message)
+		curve, digest = elliptic.P256(), sum[:]
+	case protocol.AlgorithmECDSAP521:
+		sum := sha512.Sum512(message)
+		curve, digest = elliptic.P521(), sum[:]
+	default:
+		return fmt.Errorf("%w: %s", errNoKind, algorithm)
+	}
+
+	public, err := ecdsa.ParseUncompressedPublicKey(curve, point)
 	if err != nil {
 		return fmt.Errorf("stored public key: %w", err)
 	}
 
-	digest := sha256.Sum256(message)
-	if !ecdsa.Verify(public, digest[:], sigR, sigS) {
+	if !ecdsa.Verify(public, digest, sigR, sigS) {
 		return errSignatureCheck
 	}
 
@@ -356,7 +471,7 @@ func importKey(store *keystore.Store, fingerprint string) error {
 
 	defer key.Close()
 
-	if err = proveKey(key, record); err != nil {
+	if err = proveKey(record, key.Sign); err != nil {
 		return fmt.Errorf("the keychain key does not sign, the blob stays: %w", err)
 	}
 
@@ -369,7 +484,7 @@ func importKey(store *keystore.Store, fingerprint string) error {
 
 // authorizedKey is the public key as GitHub and authorized_keys take it.
 func authorizedKey(record keystore.Record) string {
-	return protocol.AlgorithmECDSAP256 + " " + base64.StdEncoding.EncodeToString(record.PublicKey) + " " + record.Name
+	return record.Algorithm() + " " + base64.StdEncoding.EncodeToString(record.PublicKey) + " " + record.Name
 }
 
 func keyList(loc locations, args []string, stdout, stderr io.Writer) error {
@@ -425,6 +540,7 @@ func printData(kind string, data []*format.Data, stdout io.Writer) error {
 func describeRecord(record keystore.Record) *format.Data {
 	meta := map[string]any{
 		"fingerprint": record.Fingerprint,
+		"kind":        kindOf(record),
 		"class":       string(record.Class),
 		"created":     record.Created.Format(time.RFC3339),
 		"public":      authorizedKey(record),
@@ -803,9 +919,9 @@ func keyDelete(loc locations, args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// keyRotate makes NAME's successor with the same class and policy, renames
-// the current key NAME@<date>, links the two, and serves both until the old
-// one is retired.
+// keyRotate makes NAME's successor with the same class and policy, and the
+// same kind unless -kind names another, renames the current key
+// NAME@<date>, links the two, and serves both until the old one is retired.
 func keyRotate(loc locations, args []string, stdout, stderr io.Writer) error {
 	name, rest, err := nameAndFlags(args)
 	if err != nil {
@@ -814,6 +930,11 @@ func keyRotate(loc locations, args []string, stdout, stderr io.Writer) error {
 
 	set := flagSet("key rotate", stderr)
 	storePath := storeFlag(set, loc)
+	kind := set.String(
+		"kind",
+		"",
+		"the successor's kind, enclave-p256 or wrapped-p521; the current key's when not given",
+	)
 
 	if err = parse(set, rest); err != nil {
 		return err
@@ -836,7 +957,12 @@ func keyRotate(loc locations, args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("%s: %w", name, errRetired)
 	}
 
-	successor, key, err := generate(name, current.Class, enclaveClassOf(current.Class), current.Policy)
+	// A kind that is none is refused where the key would be made.
+	if *kind == "" {
+		*kind = kindOf(current)
+	}
+
+	successor, key, err := generate(name, *kind, current.Class, current.Policy)
 	if err != nil {
 		return err
 	}
@@ -865,6 +991,18 @@ func keyRotate(loc locations, args []string, stdout, stderr io.Writer) error {
 
 	_, _ = fmt.Fprintf(stdout, "rotated: %s is now %s %s; %s is %s, still served\n%s\n",
 		name, successor.Fingerprint, successor.Class, current.Name, current.Fingerprint, authorizedKey(successor))
+
+	// Another kind is another algorithm, and the client has to accept both
+	// for as long as both keys are served (docs/design.md, "Key rotation").
+	if successor.Algorithm() != current.Algorithm() {
+		_, _ = fmt.Fprintf(
+			stdout,
+			"the new key speaks %s and the old one %s: the client's PubkeyAcceptedAlgorithms has to name both\n",
+			successor.Algorithm(),
+			current.Algorithm(),
+		)
+	}
+
 	_, _ = fmt.Fprintf(
 		stdout,
 		"register the new key on GitHub (authentication and signing), then: taciturn key signers %s -principal EMAIL\n",

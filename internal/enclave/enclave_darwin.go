@@ -465,8 +465,12 @@ func Import(blob, public []byte, label string) (*Key, error) {
 	return key, nil
 }
 
-// Delete removes the key labelled so from the keychain. No key under the
-// label is ErrNotFound.
+// Delete removes the key labelled so from the keychain, and asks for a
+// reference to it first: the keychain's daemon deletes an item for any
+// process that holds the access group, a sandboxed one too, and only the
+// enclave's side refuses such a process the reference (docs/design.md F26,
+// decision 26). A reference that is not given is the error of the lookup,
+// and nothing is deleted. No key under the label is ErrNotFound.
 func Delete(label string) error {
 	err := ValidateLabel(label)
 	if err != nil {
@@ -481,14 +485,25 @@ func Delete(label string) error {
 	clabel := C.CString(label)
 	defer C.free(unsafe.Pointer(clabel))
 
+	var cerr C.taciturn_error
+
+	ref := C.taciturn_lookup(clabel, &cerr)
+	if ref == 0 {
+		if cerr.code == C.errSecItemNotFound {
+			return fmt.Errorf("keychain item %q: %w", label, ErrNotFound)
+		}
+
+		return classify("looking key up", cerr)
+	}
+
+	C.CFRelease(C.CFTypeRef(ref))
+
 	status := C.taciturn_delete(clabel)
 	if status == C.errSecItemNotFound {
 		return fmt.Errorf("keychain item %q: %w", label, ErrNotFound)
 	}
 
 	if status != C.errSecSuccess {
-		var cerr C.taciturn_error
-
 		C.taciturn_status(status, &cerr)
 
 		return classify("deleting key", cerr)

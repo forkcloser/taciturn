@@ -11,6 +11,12 @@
 // process without the entitlement, which is any build run outside the
 // signed bundle, gets ErrUnavailable from all three.
 //
+// Delete removes only a key it was first given a reference to. The
+// keychain's daemon would delete the item for a sandboxed process that
+// holds the group; the reference is what such a process is refused
+// (docs/design.md F26), so the refusal is Delete's error and the item
+// stays.
+//
 // The label is the caller's name for the key and proves nothing: the
 // keychain keeps two different keys under one label as two items. So Store
 // refuses a label already taken, and Load takes the public key the caller

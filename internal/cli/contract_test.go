@@ -15,6 +15,8 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/base64"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +27,7 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/forkcloser/taciturn/internal/cli"
+	"github.com/forkcloser/taciturn/internal/enclave"
 	"github.com/forkcloser/taciturn/internal/keystore"
 	"github.com/forkcloser/taciturn/internal/policy"
 	"github.com/forkcloser/taciturn/internal/protocol"
@@ -81,6 +84,40 @@ func seed(t *testing.T, name string) (string, keystore.Record) {
 	}
 
 	return dir, record
+}
+
+// deleteSeeded runs key delete on a key seed made, which has no keychain
+// item, and checks what the process is owed (docs/design.md decision 26).
+// One the keychain serves, the hardware lane's, is told there was no item
+// and loses the record; any other is refused the question and deletes
+// nothing. It says whether the record went.
+func deleteSeeded(t *testing.T, store, name, key string) bool {
+	t.Helper()
+
+	code, out, errOut := run(t, "key", "delete", key, "-store", store, "-yes")
+
+	if _, err := enclave.AccessGroup(); err == nil {
+		if code != 0 || !strings.Contains(out, "deleted "+name+" ") ||
+			!strings.Contains(errOut, "was not in the keychain") {
+			t.Fatalf("delete of a key with no keychain item: exit %d: %q %q", code, out, errOut)
+		}
+
+		if code, _, _ = run(t, "key", "show", key, "-store", store); code != 1 {
+			t.Fatalf("show after delete: exit %d", code)
+		}
+
+		return true
+	}
+
+	if code != 1 || out != "" || !strings.Contains(errOut, "is not deleted, nor its record") {
+		t.Fatalf("delete without the keychain: exit %d: %q %q", code, out, errOut)
+	}
+
+	if code, _, errOut = run(t, "key", "show", key, "-store", store); code != 0 {
+		t.Fatalf("the record after a refused delete: exit %d: %s", code, errOut)
+	}
+
+	return false
 }
 
 func TestExitCodes(t *testing.T) {
@@ -338,15 +375,76 @@ func TestSignersRetireDelete(t *testing.T) {
 		t.Fatalf("rotate a retired key: exit %d: %s", code, errOut)
 	}
 
-	code, out, _ = run(t, "key", "delete", "bot", "-store", store, "-yes")
-	if code != 0 || !strings.Contains(out, "deleted bot") {
-		t.Fatalf("delete: exit %d: %s", code, out)
+	deleteSeeded(t, store, "bot", "bot")
+}
+
+// A process that is not given a reference to a key deletes nothing of it:
+// the store holds after the command what it held before, byte for byte
+// (docs/design.md decision 26). The hardware lane's process is given one,
+// and its side is TestKeyLifecycleOnTheHardware.
+func TestDeleteWithoutTheKeychainDeletesNothing(t *testing.T) {
+	t.Parallel()
+
+	if _, err := enclave.AccessGroup(); err == nil {
+		t.Skip("this process is entitled: the keychain answers it")
 	}
 
-	code, _, _ = run(t, "key", "show", "bot", "-store", store)
-	if code != 1 {
-		t.Fatalf("show after delete: exit %d", code)
+	store, record := seed(t, "bot")
+
+	before := tree(t, store)
+	if len(before) == 0 {
+		t.Fatal("the seeded store holds no file")
 	}
+
+	for _, key := range []string{"bot", record.Fingerprint} {
+		code, out, errOut := run(t, "key", "delete", key, "-store", store, "-yes")
+		if code != 1 || out != "" {
+			t.Fatalf("delete %s: exit %d: %q %q", key, code, out, errOut)
+		}
+
+		for _, want := range []string{"bot " + record.Fingerprint + " is not deleted, nor its record", "unavailable"} {
+			if !strings.Contains(errOut, want) {
+				t.Fatalf("delete %s does not say %q: %q", key, want, errOut)
+			}
+		}
+
+		if after := tree(t, store); !maps.Equal(before, after) {
+			t.Fatalf("delete %s changed the store:\n%v\nwas\n%v", key, after, before)
+		}
+	}
+}
+
+// tree is every regular file under dir, by its path from there, with its
+// contents.
+func tree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+
+	files := map[string]string{}
+
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+
+		relative, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+
+		files[relative] = string(content)
+
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return files
 }
 
 // Creating a key needs the enclave; where it cannot be reached the command

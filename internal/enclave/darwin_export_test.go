@@ -22,6 +22,17 @@ func NewStandIn() (*StandIn, error) {
 	return &StandIn{key: key}, nil
 }
 
+// NewStandInFor is the public half of a P-256 key whose private half is
+// somewhere else: a wrapped key can be made to it, and it signs nothing.
+func NewStandInFor(point []byte) (*StandIn, error) {
+	key, err := newSoftwarePublic(point)
+	if err != nil {
+		return nil, err
+	}
+
+	return &StandIn{key: key}, nil
+}
+
 // Public is the stand-in's public half, an uncompressed P-256 point.
 func (s *StandIn) Public() []byte {
 	return append([]byte(nil), s.key.public...)

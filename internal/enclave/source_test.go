@@ -62,6 +62,7 @@ func frameworkCalls() map[string]int {
 		"taciturn_stand_in: SecKeyCreateRandomKey":                  1,
 		"taciturn_stand_in_point: SecKeyCopyPublicKey":              1,
 		"taciturn_stand_in_point: SecKeyCopyExternalRepresentation": 1,
+		"taciturn_stand_in_public: SecKeyCreateWithData":            1,
 	}
 }
 
@@ -654,7 +655,8 @@ func fromC() []string {
 		"sizeof_taciturn_outcome", "taciturn_error", "taciturn_outcome",
 		"taciturn_access_groups", "taciturn_blob", "taciturn_delete", "taciturn_generate",
 		"taciturn_load", "taciturn_lookup", "taciturn_made_point", "taciturn_public", "taciturn_sign",
-		"taciturn_stand_in", "taciturn_stand_in_point", "taciturn_status", "taciturn_store",
+		"taciturn_stand_in", "taciturn_stand_in_point", "taciturn_stand_in_public",
+		"taciturn_status", "taciturn_store",
 		"taciturn_wrapped_make", "taciturn_wrapped_sign",
 	}
 }
@@ -755,13 +757,14 @@ func TestTheStandInIsOnlyTheTests(t *testing.T) {
 	}
 
 	for name, want := range map[string]int{
-		"taciturn_stand_in":       1, // its definition: no C calls it
-		"taciturn_stand_in_point": 1, // its definition: no C calls it
-		"taciturn_wrapped_make":   1, // its definition: Go calls it, once (below)
-		"taciturn_wrapped_sign":   1, // its definition: Go calls it, once (below)
-		"taciturn_make_run":       2, // its definition, and taciturn_wrapped_make handing it to taciturn_apart
-		"taciturn_sign_run":       2, // its definition, and taciturn_wrapped_sign handing it to taciturn_apart
-		"taciturn_apart":          3, // its definition, and those two
+		"taciturn_stand_in":        1, // its definition: no C calls it
+		"taciturn_stand_in_point":  1, // its definition: no C calls it
+		"taciturn_stand_in_public": 1, // its definition: no C calls it
+		"taciturn_wrapped_make":    1, // its definition: Go calls it, once (below)
+		"taciturn_wrapped_sign":    1, // its definition: Go calls it, once (below)
+		"taciturn_make_run":        2, // its definition, and taciturn_wrapped_make handing it to taciturn_apart
+		"taciturn_sign_run":        2, // its definition, and taciturn_wrapped_sign handing it to taciturn_apart
+		"taciturn_apart":           3, // its definition, and those two
 	} {
 		if got := inC[name]; got != want {
 			t.Errorf("%s is in the package's C %d times, want %d", name, got, want)
@@ -776,15 +779,18 @@ func TestTheStandInIsOnlyTheTests(t *testing.T) {
 	for call, want := range map[string]int{
 		// Each is its definition, or the one call the comment names.
 		"newSoftwareKey(":                        1, // the definition
-		"C.taciturn_stand_in":                    2, // newSoftwareKey: the key, and its point (next line)
+		"C.taciturn_stand_in":                    3, // the three below
+		"C.taciturn_stand_in(":                   1, // in newSoftwareKey
 		"C.taciturn_stand_in_point":              1, // in newSoftwareKey
+		"newSoftwarePublic(":                     1, // the definition
+		"C.taciturn_stand_in_public":             1, // in newSoftwarePublic
 		"C.taciturn_wrapped_make":                1, // in makeApart
 		"C.taciturn_wrapped_sign":                1, // in signApart
 		"makeApart(":                             2, // the definition, and GenerateWrapped
 		"makeApart(wrapping.handle.ref)":         1, // GenerateWrapped, to the enclave key it just made
 		"signApart(":                             2, // the definition, and SignWrapped
 		"signApart(clabel, 0, public, encrypted": 1, // SignWrapped: by label, no key handed in
-		"softwareKey":                            5, // the type, its constructor and its release
+		"softwareKey":                            7, // the type, its two constructors and its release
 	} {
 		if got := strings.Count(all, call); got != want {
 			t.Errorf("%q is in the package's Go %d times, want %d", call, got, want)

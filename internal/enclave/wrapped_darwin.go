@@ -391,6 +391,27 @@ static CFDataRef taciturn_stand_in_point(SecKeyRef key, taciturn_error *e) {
 	CFRelease(public);
 	return point;
 }
+
+// taciturn_stand_in_public builds a P-256 public key from its point: a
+// stand-in that a wrapped key can be encrypted to and that decrypts
+// nothing, for a test in which another process holds the private half.
+// Nothing but the tests calls it.
+static SecKeyRef taciturn_stand_in_public(const void *point, size_t size, taciturn_error *e) {
+	CFErrorRef err = NULL;
+	int bits = 256;
+	CFNumberRef number = CFNumberCreate(NULL, kCFNumberIntType, &bits);
+	CFMutableDictionaryRef attributes = taciturn_dictionary();
+	CFDictionarySetValue(attributes, kSecAttrKeyType, kSecAttrKeyTypeECSECPrimeRandom);
+	CFDictionarySetValue(attributes, kSecAttrKeyClass, kSecAttrKeyClassPublic);
+	CFDictionarySetValue(attributes, kSecAttrKeySizeInBits, number);
+	CFDataRef data = CFDataCreate(NULL, point, size);
+	SecKeyRef key = SecKeyCreateWithData(data, attributes, &err);
+	taciturn_capture(err, e);
+	CFRelease(data);
+	CFRelease(attributes);
+	CFRelease(number);
+	return key;
+}
 */
 import "C"
 
@@ -609,6 +630,23 @@ func newSoftwareKey() (*softwareKey, error) {
 	}
 
 	return &softwareKey{ref: ref, public: takeData(point)}, nil
+}
+
+// newSoftwarePublic is the public half alone, from its point: it can be
+// encrypted to and decrypts nothing. Only darwin_export_test.go calls it.
+func newSoftwarePublic(point []byte) (*softwareKey, error) {
+	if len(point) != PointSize {
+		return nil, fmt.Errorf("a point of %d bytes: %w", len(point), ErrInvalid)
+	}
+
+	var cerr C.taciturn_error
+
+	ref := C.taciturn_stand_in_public(unsafe.Pointer(&point[0]), C.size_t(len(point)), &cerr)
+	if ref == 0 {
+		return nil, classify("building the stand-in", cerr)
+	}
+
+	return &softwareKey{ref: ref, public: append([]byte(nil), point...)}, nil
 }
 
 func (s *softwareKey) release() {

@@ -8,9 +8,10 @@ about something that no longer exists.
 
 **Decided, not yet built.** v0.4.0 makes enclave keys only. The wrapped kind and what
 comes with it (decisions 20 to 27: `-kind`, the P-521 key encrypted to an enclave key, the
-signing thread, the core limit, the memory scan, the deletion that asks the enclave, and
-the tests Testing names for them) are decided here and are not in the code. The change
-that brings the code removes this paragraph.
+signing thread, the memory scan, the deletion that asks the enclave, and the tests
+Testing names for them) are decided here and are not in the code. The change that
+brings the code removes this paragraph. The core limit of decision 24 is in the code
+after v0.4.0.
 
 ## Why
 
@@ -506,7 +507,7 @@ What this does not do:
   64 KiB bound per message. Nothing is shared between connections but the store.
 - At SIGINT or SIGTERM the listener closes, the connections in flight finish and the
   socket file goes.
-- The core size limit is zero, soft and hard, from the first line of `main` (Signing).
+- The core size limit is zero, soft and hard, before a command reads its arguments (Signing).
 
 ### The audit log
 

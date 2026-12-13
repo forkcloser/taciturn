@@ -94,6 +94,14 @@ func ensurePrivateDir(path string) error {
 // name, version the build-time stamp, and the result is the process exit
 // code.
 func Run(version string, args []string, stdout, stderr io.Writer) int {
+	// Before anything else, whatever the command: no core file from this
+	// process or from one it starts.
+	if err := noCoreFile(); err != nil {
+		_, _ = fmt.Fprintf(stderr, errFormat, err)
+
+		return exitError
+	}
+
 	if len(args) == 0 {
 		usage(stderr)
 
@@ -136,6 +144,19 @@ func Run(version string, args []string, stdout, stderr io.Writer) int {
 	}
 
 	return report(err, stderr)
+}
+
+// noCoreFile sets the size limit of a core file to zero, soft and hard: a
+// core is the memory of the process written to a disk, and the agent's
+// holds a wrapped key while it signs (docs/design.md, "Signing"). A hard
+// limit of zero cannot be raised again, by this process or by its children.
+func noCoreFile() error {
+	err := syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{Cur: 0, Max: 0})
+	if err != nil {
+		return fmt.Errorf("setting the core file limit to zero: %w", err)
+	}
+
+	return nil
 }
 
 // report turns a command's error into the exit code and the stderr line.

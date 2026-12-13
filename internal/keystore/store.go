@@ -12,8 +12,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mycophonic/primordium/filesystem"
-	"github.com/mycophonic/primordium/filesystem/flock"
+	"github.com/forkcloser/go-filesystem"
+	"github.com/forkcloser/go-filesystem/flock"
 )
 
 const (
@@ -328,7 +328,7 @@ func (s *Store) recordPath(fingerprint string) string {
 func (s *Store) locked(fn func() error) error {
 	var result error
 
-	err := flock.WithLock(filepath.Join(s.dir, lockName), func() error {
+	err := flock.WithExclusive(filepath.Join(s.dir, lockName), func() error {
 		result = fn()
 
 		return nil

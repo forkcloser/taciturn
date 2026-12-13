@@ -785,10 +785,11 @@ fuzz target where bytes are decoded; black-box, through the package's own surfac
 
 ### Dependencies
 
-`github.com/mycophonic/primordium` (atomic writes, advisory locks, the socket path bound,
-the home directory, output formats), `golang.org/x/crypto` (SSH keys and signatures, host-key verification),
+`github.com/forkcloser/go-filesystem` (atomic writes, advisory locks, the socket path
+bound), `golang.org/x/crypto` (SSH keys and signatures, host-key verification),
 `golang.org/x/sys`. The lint overlay's depguard allows these three and the standard
-library.
+library. What `key list` and `key show` print is the command line's own, over the
+standard library.
 
 ## Decisions
 

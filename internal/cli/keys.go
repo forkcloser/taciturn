@@ -15,8 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mycophonic/primordium/format"
-
 	"github.com/forkcloser/taciturn/internal/enclave"
 	"github.com/forkcloser/taciturn/internal/keystore"
 	"github.com/forkcloser/taciturn/internal/peer"
@@ -490,7 +488,7 @@ func authorizedKey(record keystore.Record) string {
 func keyList(loc locations, args []string, stdout, stderr io.Writer) error {
 	set := flagSet("key list", stderr)
 	storePath := storeFlag(set, loc)
-	kind := set.String("format", string(format.KindConsole), "console, json or ssh")
+	kind := set.String("format", formatConsole, "console, json or ssh")
 
 	if err := parse(set, args); err != nil {
 		return err
@@ -516,28 +514,15 @@ func keyList(loc locations, args []string, stdout, stderr io.Writer) error {
 		return nil
 	}
 
-	data := make([]*format.Data, 0, len(records))
+	entries := make([]entry, 0, len(records))
 	for _, record := range records {
-		data = append(data, describeRecord(record))
+		entries = append(entries, describeRecord(record))
 	}
 
-	return printData(*kind, data, stdout)
+	return printEntries(*kind, entries, stdout)
 }
 
-func printData(kind string, data []*format.Data, stdout io.Writer) error {
-	formatter, err := format.New(format.Kind(kind))
-	if err != nil {
-		return fmt.Errorf("format: %w", err)
-	}
-
-	if err := formatter.PrintAll(data, stdout); err != nil {
-		return fmt.Errorf("output: %w", err)
-	}
-
-	return nil
-}
-
-func describeRecord(record keystore.Record) *format.Data {
+func describeRecord(record keystore.Record) entry {
 	meta := map[string]any{
 		"fingerprint": record.Fingerprint,
 		"kind":        kindOf(record),
@@ -570,7 +555,7 @@ func describeRecord(record keystore.Record) *format.Data {
 		meta["successor"] = record.Successor
 	}
 
-	return &format.Data{Object: record.Name, Meta: meta}
+	return entry{Object: record.Name, Meta: meta}
 }
 
 func keyShow(loc locations, args []string, stdout, stderr io.Writer) error {
@@ -581,7 +566,7 @@ func keyShow(loc locations, args []string, stdout, stderr io.Writer) error {
 
 	set := flagSet("key show", stderr)
 	storePath := storeFlag(set, loc)
-	kind := set.String("format", string(format.KindConsole), "console or json")
+	kind := set.String("format", formatConsole, "console or json")
 
 	if err = parse(set, rest); err != nil {
 		return err
@@ -597,7 +582,7 @@ func keyShow(loc locations, args []string, stdout, stderr io.Writer) error {
 		return storeError(err)
 	}
 
-	return printData(*kind, []*format.Data{describeRecord(record)}, stdout)
+	return printEntries(*kind, []entry{describeRecord(record)}, stdout)
 }
 
 // update applies a change to a key's record, in the store's own edit. An

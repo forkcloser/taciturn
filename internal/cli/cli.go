@@ -16,13 +16,11 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/mycophonic/primordium/filesystem/dirs"
-
 	"github.com/forkcloser/taciturn/internal/keystore"
 	"github.com/forkcloser/taciturn/internal/launchd"
 )
 
-// The application's name, for the directories primordium resolves.
+// The application's name, in the directories it keeps its files in.
 const appName = "taciturn"
 
 // The exit codes: 0 done, 1 refused or failed, 2 a usage error.
@@ -59,11 +57,11 @@ type locations struct {
 }
 
 // resolve names the default locations without creating any: the
-// application's data directory as primordium's dirs would name it on
-// macOS, and the LaunchAgent's log directory. A command creates, private,
-// what it uses (docs/design.md, "Keys" and "The socket and the process").
+// application's data directory under the user's Application Support, and
+// the LaunchAgent's log directory. A command creates, private, what it
+// uses (docs/design.md, "Keys" and "The socket and the process").
 func resolve() (locations, error) {
-	home, err := dirs.HomeDir()
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return locations{}, fmt.Errorf("%w: %w", errHome, err)
 	}

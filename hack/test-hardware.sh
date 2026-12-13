@@ -41,6 +41,10 @@ if [ ! -f "$APPLE_PROVISIONING_PROFILE_PATH" ]; then
   unset APPLE_SIGN_IDENTITY
 fi
 
+# The store of the sandbox procedure's key (README, "The sandbox, by hand"),
+# which has to outlive a run: each package's directory below is made anew.
+export TACITURN_SANDBOX_STORE="${TACITURN_SANDBOX_STORE:-$out/sandbox/keys}"
+
 mkdir -p "$out"
 status=0
 for pkg in enclave agent cli; do

@@ -99,6 +99,40 @@ identity and a development provisioning profile for `org.forkcloser.taciturn`
 `~/Library/MobileDevice/Provisioning Profiles/taciturn-dev.provisionprofile`). Without the
 profile the keychain tests skip and say so.
 
+## The sandbox, by hand
+
+A session's sandbox reaches the keychain's daemon and not the enclave's
+([docs/design.md](docs/design.md), F26). That a key made outside can be neither used nor
+deleted from inside, by the binary under test, cannot be tested unattended: nothing in a
+test puts its own process in a session's sandbox. It is checked by hand at every macOS
+major and whenever the sessions' sandbox changes, in three steps over one key, from the
+repository's root.
+
+Outside any sandbox, the key is made and left in the keychain:
+
+```sh
+TACITURN_SANDBOX=make hack/test-hardware.sh -test.run TestSandboxByHand
+```
+
+From a session, inside its sandbox, with the bundle that step built:
+
+```sh
+store="$PWD/.build/hardware/sandbox/keys"
+bundle="$PWD/.build/hardware/cli/Taciturn.app"
+( cd internal/cli && TACITURN_SANDBOX=inside TACITURN_SANDBOX_STORE="$store" \
+    "$bundle/Contents/MacOS/cli.test" -test.v -test.run TestSandboxByHand )
+```
+
+It passes when the process is refused the key, and `key delete` fails and leaves the
+store, which the process can write, as it was. It fails, and shows nothing, in a process
+the enclave answers.
+
+Outside again, the key is found where it was left, and deleted:
+
+```sh
+TACITURN_SANDBOX=remove hack/test-hardware.sh -test.run TestSandboxByHand
+```
+
 ## The locked screen, by hand
 
 That a key made with `-use locked` signs while the screen is locked, and one made with

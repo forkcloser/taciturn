@@ -158,7 +158,9 @@ func signBound(conn Connection, pol Policy, keyBlob, data []byte) Decision {
 		return refuse(RuleKeyMismatch)
 	}
 
-	if req.PublicKeyAlgorithm != protocol.AlgorithmECDSAP256 {
+	// A key speaks one algorithm, which its public key names: the request
+	// has to ask for that one.
+	if algorithm, _, err := protocol.ECDSAPublicKeyPoint(keyBlob); err != nil || req.PublicKeyAlgorithm != algorithm {
 		return refuse(RuleAlgorithm)
 	}
 

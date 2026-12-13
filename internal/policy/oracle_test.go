@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -42,12 +43,21 @@ var (
 		`identifier "nobody"`,
 	}
 	satisfied = []string{`anchor apple and identifier "com.apple.ssh"`}
-	keyBlobs  = [][]byte{
-		ssh.Marshal(struct{ Name, Curve, Point string }{protocol.AlgorithmECDSAP256, "nistp256", "key zero"}),
-		ssh.Marshal(struct{ Name, Curve, Point string }{protocol.AlgorithmECDSAP256, "nistp256", "key one"}),
+	// Two keys of one algorithm and one of the other, each of its curve's
+	// shape: 0x04 and two coordinates.
+	keyBlobs = [][]byte{
+		ecdsaBlob(protocol.AlgorithmECDSAP256, "nistp256", "0", 64),
+		ecdsaBlob(protocol.AlgorithmECDSAP256, "nistp256", "1", 64),
+		ecdsaBlob(protocol.AlgorithmECDSAP521, "nistp521", "2", 132),
 	}
 	sessions = [][]byte{[]byte("session zero"), []byte("session one")}
 )
+
+// ecdsaBlob is a public key blob of the algorithm, with a point of the
+// curve's shape: 0x04 and two coordinates, size bytes of filler in all.
+func ecdsaBlob(algorithm, curve, filler string, size int) []byte {
+	return ssh.Marshal(struct{ Name, Curve, Point string }{algorithm, curve, "\x04" + strings.Repeat(filler, size)})
+}
 
 // world is one generated input, decoded from the fuzz arguments.
 type world struct {
@@ -142,7 +152,7 @@ func build(sel selectors) world {
 	w.reqHost = pick(hosts, reqHostSel)
 	w.reqKey = pick(keyBlobs, reqKeySel)
 	w.reqUser = pick(users, userSel)
-	w.reqAlg = pick([]string{protocol.AlgorithmECDSAP256, "ssh-ed25519"}, algSel)
+	w.reqAlg = pick([]string{protocol.AlgorithmECDSAP256, "ssh-ed25519", protocol.AlgorithmECDSAP521}, algSel)
 	w.namespace = pick(namespaces, nsSel)
 
 	switch w.kind {
@@ -238,7 +248,14 @@ func (w world) modelSign() policy.Decision {
 			return policy.Decision{Rule: policy.RuleKeyMismatch}
 		}
 
-		if w.reqAlg != protocol.AlgorithmECDSAP256 {
+		// The key's algorithm is the name its blob begins with, read here
+		// by other hands than the package's.
+		var named struct {
+			Name string
+			Rest []byte `ssh:"rest"`
+		}
+
+		if err := ssh.Unmarshal(w.key, &named); err != nil || w.reqAlg != named.Name {
 			return policy.Decision{Rule: policy.RuleAlgorithm}
 		}
 

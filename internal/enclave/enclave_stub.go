@@ -94,3 +94,46 @@ func Delete(label string) error {
 func (k *Key) Sign([]byte) (*big.Int, *big.Int, error) {
 	return nil, nil, unavailable()
 }
+
+// Wrapped is never made here: there is no enclave to encrypt a key to.
+type Wrapped struct{}
+
+// GenerateWrapped is ErrUnavailable for a class it would make.
+func GenerateWrapped(class Class) (*Wrapped, error) {
+	err := validateClass(class)
+	if err != nil {
+		return nil, err
+	}
+
+	return nil, unavailable()
+}
+
+// Public is nothing: no Wrapped exists without Security.framework.
+func (w *Wrapped) Public() []byte { return nil }
+
+// Encrypted is nothing: no Wrapped exists without Security.framework.
+func (w *Wrapped) Encrypted() []byte { return nil }
+
+// Store is ErrUnavailable: no Wrapped exists without Security.framework.
+func (w *Wrapped) Store(string) error {
+	return unavailable()
+}
+
+// Close does nothing: no Wrapped exists without Security.framework.
+func (w *Wrapped) Close() {}
+
+// SignWrapped is ErrUnavailable for arguments it would sign with: there is
+// no enclave without Security.framework.
+func SignWrapped(label string, public, encrypted, _ []byte) (*big.Int, *big.Int, error) {
+	err := ValidateLabel(label)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	err = validateWrapped(public, encrypted)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return nil, nil, unavailable()
+}

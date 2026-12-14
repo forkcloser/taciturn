@@ -259,9 +259,14 @@ key, of the signature's nonce or of that nonce's inverse was found after that: n
 signing stack before it was cleared, not after a hundred signatures. A signature took
 7.5 ms, thread and stack included. From inside a session's sandbox the same path was
 refused at the reference to the enclave key (`-26276`), with the item visible there
-(F26). Not measured: the same under a locked screen, where the enclave key carries the
-class and F7 is expected to hold; what the framework's own making of a P-521 key leaves;
-and the enclave's side of any of it.
+(F26). The framework does not hold a key's bytes to one another: built from the public
+point of one key and the scalar of another, a key is made, `SecKeyCopyPublicKey` answers
+with the point that was given, and the signature it makes does not verify with that
+point (2026-12-13, with a P-256 key made in software where the enclave key would be; the
+encryption, written again from this description with other primitives, was decrypted by
+the framework in the same run). Not measured: the same under a locked screen, where the
+enclave key carries the class and F7 is expected to hold; what the framework's own
+making of a P-521 key leaves; and the enclave's side of any of it.
 
 ## The design
 
@@ -455,11 +460,15 @@ design, for both the agent and the command line:
   guard page), locks it in memory so that no page of it goes to the swap file, and
   starts a thread on it with every signal blocked. On that thread it asks the keychain
   for the enclave key by its label, has it decrypt, builds the P-521 key and clears the
-  decrypted bytes at once, compares the key's public half with the record's, signs, and
-  releases the key on every way out. The comparison is what makes a record written by
+  decrypted bytes at once, compares the key's public half with the record's, signs,
+  checks the signature with a key built from the record's public half alone, and
+  releases the key on every way out. The two checks are what make a record written by
   someone else harmless: an encrypted key can be made by whoever has the enclave key's
-  public half (F27), and one that is not the record's own key signs nothing. When the thread has ended, the whole stack is
-  cleared and unmapped (F23). The thread that asked touches no key.
+  public half (F27), and one that is not the record's own key gives no signature. The
+  comparison alone would not do: the framework builds a key from bytes whose public
+  point is not their scalar's, and gives that point back as the key's public half (F27).
+  When the thread has ended, the whole stack is cleared and unmapped (F23). The thread
+  that asked touches no key.
 - **No stack, no signature.** When the stack cannot be mapped or locked, or the thread
   cannot be made, the request fails. A wrapped key never signs on the thread that asked.
 - **Nothing is kept.** No key, no decrypted byte and no reference outlives its
@@ -470,10 +479,41 @@ design, for both the agent and the command line:
   clear them. Three calls give a private key's bytes: that one, `SecItemCopyMatching`
   with `kSecReturnData` (F24), and `SecKeyCopyAttributes`, whose answer for a key that is
   not the enclave's carries them. So the rule is a list of what is allowed, not of what
-  is forbidden: a test reads the package's source and fails on any call into the
-  framework that is not on the package's list with the place it is made from. On that
-  list the first call is made on a private key in the one place above,
-  `SecKeyCopyAttributes` on enclave keys only (F3), and `kSecReturnData` nowhere.
+  is forbidden: a test reads the package's source and fails on any name of the framework
+  that is not a call on the package's list, in the function the list names and as many
+  times as it says. On that list the first call is made on a private key in the one
+  place above, `SecKeyCopyAttributes` on enclave keys only (F3), and `kSecReturnData`
+  nowhere. What the test holds is the names, where they are written: one must be written
+  whole and called, and the other ways the language has to write one fail, a block
+  among them. It holds them in all the C the package is built from, by failing on C it
+  would not read: a file of another kind in the directory, C handed over by a Go file in
+  any way but the one comment above its one `import "C"`, a header from outside the
+  directory that is not a system one, a `#cgo` line other than the package's one. The
+  calls that find a function by its name while the program runs fail too, as far as the
+  test knows them. A source can be written in more ways than a reader knows, so a second
+  test asks the build: it fails on any name that an object of the package's C leaves to
+  the linker and that is not on a list, the listed calls and the other functions and
+  constants the C uses. A function defined anywhere but in the C that was read is such a
+  name wherever the call to it is compiled. The test reads two sets of objects and makes
+  neither from a copy of the C. The first is the ones the go command builds the package
+  into, on the machine the test runs on; the go command also tries to link them with the
+  system alone, and the test fails where it could not. The second is the ones the test
+  compiles from the files cgo writes for the package, with the build's flags and then no
+  optimisation and every function kept, so that the compiler leaves out nothing it could
+  reason away. A call written in that C is in neither only where it is not compiled at
+  all, taken out by a constant or by a macro. The constants a compiler sets by how it is
+  asked to compile, the file's name, the time, whether it is optimising, what it knows
+  of an object's size, are spelled with names the compiler keeps: the first test fails
+  on every name that begins with an underscore but the one the C needs, and on every
+  conditional line but a header's own guard. A third test holds what the package's Go
+  takes from its C to a list in the same way. What the three do not hold: a call reached
+  by another name inside the C that was read, a listed function called from a new place
+  or kept as a pointer and called through it; a name of the system's that another part
+  of the program defines in the system's place, since it is the package that is read and
+  not the program; and a call that is compiled where a release is built and not on the
+  machine of the test, because the system's headers there, or the flags the C compiler
+  is given there, make a constant or a macro another thing. All three are what the
+  review of a change to that C, or of new C anywhere in the module, reads for.
 - **No core file.** Every taciturn process sets its core size limit to zero, soft and
   hard, before it does anything else.
 
@@ -708,8 +748,13 @@ fuzz target where bytes are decoded; black-box, through the package's own surfac
   of every window of its memory.
 - The lane asks, from a process outside the bundle, for the agent's task port, with
   `task_for_pid` and with `task_read_for_pid`, and fails if either is given.
-- The source test of Signing: every call into the framework is on the package's list,
-  from the place the list names.
+- The source test of Signing: every name of the framework in the package's source is a
+  call on the package's list, in the function the list names, and C the test would not
+  read fails it; as the go command builds it on the test's machine, and compiled again
+  with nothing left out, that C leaves to the linker only the names of a list; the
+  package's Go takes from it only the names of a list. A call reached by another name
+  inside that C is not followed, and what another machine's headers or flags would
+  compile is not seen.
 - What a sandbox stops (F26) is not the lane's to show, since the lane runs outside any
   sandbox. It is a procedure, in the README, run from a session at every macOS major and
   whenever the sessions' sandbox changes: with the lane's bundle, an enclave key and a

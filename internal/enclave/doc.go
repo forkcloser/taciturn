@@ -41,4 +41,25 @@
 //
 // Signing is ECDSA over SHA-256 of the message, the framework hashing and
 // the enclave signing; the result is the pair (r, s), never DER.
+//
+// A wrapped key is the other kind (docs/design.md, "Keys"): a P-521 key the
+// framework makes in this process, encrypted at once to an enclave key
+// made for it alone. GenerateWrapped makes both, and Wrapped.Store keeps
+// the enclave key as Key.Store keeps one; the encrypted key is the
+// caller's to keep. SignWrapped has the enclave key under a label decrypt
+// it and signs SHA-512 of the message with what comes out, once that is
+// shown to be the key whose public half the caller gave: before it signs
+// by its public half, after by the signature itself, and a key that fails
+// either is ErrMismatch and gives no signature. The P-521 key exists for
+// the time of that one call, on a thread and a stack made for it, locked
+// in memory and cleared after; when they cannot be had nothing is signed
+// (docs/design.md, "Signing"). No function returns that key, its bytes or
+// a reference to it, and source_test.go holds every name of the framework
+// in the package's C to a list of calls, by the function each is written
+// in, and fails on C it would not read; imports_darwin_test.go reads the
+// objects the build makes of that C, and the ones it compiles from what
+// cgo writes with nothing left out, and holds what they reach outside
+// themselves to a list. Neither follows a call that is reached by another
+// name inside that C, and neither sees what the headers or the flags of
+// another machine would compile.
 package enclave

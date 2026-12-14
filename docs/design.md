@@ -468,7 +468,9 @@ design, for both the agent and the command line:
   comparison alone would not do: the framework builds a key from bytes whose public
   point is not their scalar's, and gives that point back as the key's public half (F27).
   When the thread has ended, the whole stack is cleared and unmapped (F23). The thread
-  that asked touches no key.
+  that asked touches no key. The stack's mapping carries a tag of taciturn's own, the
+  first of those the system keeps for an application, which tells it from every other
+  mapping of the process.
 - **No stack, no signature.** When the stack cannot be mapped or locked, or the thread
   cannot be made, the request fails. A wrapped key never signs on the thread that asked.
 - **Nothing is kept.** No key, no decrypted byte and no reference outlives its

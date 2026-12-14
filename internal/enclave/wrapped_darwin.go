@@ -6,6 +6,7 @@ package enclave
 #define __STDC_WANT_LIB_EXT1__ 1
 #include "enclave.h"
 #include <errno.h>
+#include <mach/vm_statistics.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -24,6 +25,11 @@ package enclave
 
 // The stack a wrapped key is handled on: a megabyte, over a guard page.
 #define TACITURN_STACK ((size_t)1 << 20)
+
+// The tag its mapping carries, the first of those the system keeps for an
+// application's own use: what tells such a stack from every other mapping
+// of the process, to a tool that lists them and to the package's tests.
+#define TACITURN_STACK_TAG VM_MEMORY_APPLICATION_SPECIFIC_1
 
 // Where a piece of work on the signing thread stopped. 0 is done.
 enum {
@@ -270,7 +276,8 @@ static void taciturn_apart(void *(*run)(void *), taciturn_work *work) {
 	work->out->stage = TACITURN_NO_THREAD;
 
 	size_t page = (size_t)getpagesize();
-	unsigned char *map = mmap(NULL, page + TACITURN_STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+	// With MAP_ANON, the descriptor is where mmap takes the tag.
+	unsigned char *map = mmap(NULL, page + TACITURN_STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, VM_MAKE_TAG(TACITURN_STACK_TAG), 0);
 	if (map == MAP_FAILED) {
 		work->out->stage = TACITURN_NO_STACK;
 		work->out->error.code = errno;

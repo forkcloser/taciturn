@@ -1,5 +1,5 @@
-github.com/forkcloser/go-filesystem v0.0.0-20261213083509-9c1909d6d138 h1:jlv4Jvg0wyHN04tCIPuWj0DafqOhHZkbB1Uo5QyL2pg=
-github.com/forkcloser/go-filesystem v0.0.0-20261213083509-9c1909d6d138/go.mod h1:WgM5pU+67w7TW4IPc1x7g0MPZkPNLlRjcDMeVCuQHEk=
+github.com/forkcloser/go-filesystem v0.0.0-20261213235230-1b1e6882f6e9 h1:iYbFPvJmCUO2HeUujRbct9LjKAU/Nuuea/nflPDc6qM=
+github.com/forkcloser/go-filesystem v0.0.0-20261213235230-1b1e6882f6e9/go.mod h1:WgM5pU+67w7TW4IPc1x7g0MPZkPNLlRjcDMeVCuQHEk=
 github.com/forkcloser/go-xos v1.0.0-rc.1 h1:zdqsF6bIjGURgef6ZSY7lJn7XrGs53cKQgXScLFu2xE=
 github.com/forkcloser/go-xos v1.0.0-rc.1/go.mod h1:Q86v1/MuDQPc30BGkLmdH96uyCqM/C6Y+VPzp+dKPnQ=
 golang.org/x/crypto v0.62.0 h1:fnfBGeDTM7ALeYoo88VbAksoKfWscObCOiUvImAbwZo=

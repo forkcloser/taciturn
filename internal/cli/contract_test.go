@@ -194,6 +194,19 @@ func TestExitCodes(t *testing.T) {
 	}
 }
 
+// TestWithoutAHomeDirectory: a command that needs the default locations
+// fails, saying there is no home directory, and writes nothing. It sets the
+// process's environment, so it is not parallel.
+func TestWithoutAHomeDirectory(t *testing.T) {
+	t.Setenv("HOME", "")
+
+	code, stdout, stderr := run(t, "key", "list")
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "no home directory") {
+		t.Errorf("key list without a home directory: exit %d, stdout %q, stderr %q; want 1, nothing, and the reason",
+			code, stdout, stderr)
+	}
+}
+
 func TestVersion(t *testing.T) {
 	t.Parallel()
 

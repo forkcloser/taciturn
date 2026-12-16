@@ -468,7 +468,9 @@ design, for both the agent and the command line:
   comparison alone would not do: the framework builds a key from bytes whose public
   point is not their scalar's, and gives that point back as the key's public half (F27).
   When the thread has ended, the whole stack is cleared and unmapped (F23). The thread
-  that asked touches no key.
+  that asked touches no key. The stack's mapping carries a tag of taciturn's own, the
+  first of those the system keeps for an application, which tells it from every other
+  mapping of the process.
 - **No stack, no signature.** When the stack cannot be mapped or locked, or the thread
   cannot be made, the request fails. A wrapped key never signs on the thread that asked.
 - **Nothing is kept.** No key, no decrypted byte and no reference outlives its
@@ -733,19 +735,37 @@ fuzz target where bytes are decoded; black-box, through the package's own surfac
   named destination logs in on a host-bound signature, an unnamed host key gets an empty
   listing, and a forwarded agent sees nothing. Elsewhere those tests skip and say why.
 - The memory of a wrapped key (F27) is the hardware lane's too, and gates a release. A
-  key is built from known bytes and encrypted to an enclave key. In a process that never
-  had those bytes, the package's own signing path is run a hundred times, and all of the
-  process's writable memory is then read for sixteen bytes in a row, at any offset and
-  in both byte orders, of the key, of the last signature's nonce and of that nonce's
-  inverse. A second process computes those two from the signature and the key it knows,
-  and gives them under a mask, so the process measured never holds them. One place found
-  fails the lane. The scanner is checked in the same run: it finds a copy of the key
-  that was put there, one with a byte written over, a nonce and an inverse that were put
-  there, and none once they are cleared.
-- The same scan is run after the package's own path has made a key, whose bytes nobody
-  chose: a second process of the test bundle decrypts the new key, and the process
-  measured gets only hashes of the key's sixteen-byte windows, to compare with the hash
-  of every window of its memory.
+  second process builds a key from bytes it keeps, and encrypts it to an enclave key. In
+  the process measured, which never has those bytes, the package's own signing path is
+  run a hundred times, and all of the process's writable memory is then read for sixteen
+  bytes in a row, at any offset and in both byte orders, of the key, of the last
+  signature's nonce and of that nonce's inverse. The second process computes those two
+  from the signature, and says of the three values only a salted hash of each of their
+  sixteen-byte windows, to compare with the hash of every window of the memory read: the
+  process measured holds none of them. One place found fails the lane, and so does a
+  piece of memory the scan was refused. The scanner is then checked on those very
+  values: the second process gives each in two halves, and the scan finds it where it is
+  put, finds it with a byte written over, and finds nothing once it is cleared.
+- That the stack of a use is unmapped is asked by its tag: over sixty-four more uses, a
+  stack is seen mapped under the tag while they run, and nothing is under it once they
+  are done that was not before. The size of the process's memory is not asked: the Go
+  runtime starts threads of its own while a use waits, each with megabytes of stack.
+- The same is done after the package's own path has made a key, whose bytes nobody
+  chose. Making a key takes the public half of the key it is encrypted to and nothing
+  else of it, so that key is a P-256 key whose private half the second process alone
+  has: the new key is opened there, and the process measured could not open it.
+- And after a hundred refusals: the signing path given another key's public half as the
+  record's builds the key, finds it is not the record's and signs nothing, which is the
+  way out a record whose public key was replaced takes. The memory is read for the key.
+- What these do not look for: what opens the encrypted key, the secret the two P-256
+  keys share and what is derived from it. With an enclave key that is computed in the
+  enclave; with the software key of the tests it is in the process, and is not measured.
+- All run wherever the tests run, the first and the third with a P-256 key made in
+  software where the enclave key would be. `internal/memscan` is the scanner; only tests
+  import it. Its own tests show it on a block of malloc's and on memory mapped for the
+  test, with the value lying over the end of each of the scan's reads, and show it
+  counting a piece of memory it cannot read; they do not show it on a thread's stack, on
+  Go's heap, or on a region larger than the tests map.
 - The lane asks, from a process outside the bundle, for the agent's task port, with
   `task_for_pid` and with `task_read_for_pid`, and fails if either is given.
 - The source test of Signing: every name of the framework in the package's source is a

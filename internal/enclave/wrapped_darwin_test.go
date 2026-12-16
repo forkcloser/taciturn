@@ -86,6 +86,47 @@ func encryptTo(t *testing.T, wrappingPoint, plain []byte) []byte {
 	}
 
 	point := oneTime.PublicKey().Bytes()
+	gcm, nonce := sealOf(t, shared, point)
+
+	return gcm.Seal(point, nonce, plain, nil)
+}
+
+// decryptWith is the other way: what was encrypted to the public half of
+// the P-256 key, by the framework or by encryptTo.
+func decryptWith(t *testing.T, wrapping *ecdh.PrivateKey, encrypted []byte) []byte {
+	t.Helper()
+
+	if len(encrypted) <= enclave.PointSize {
+		t.Fatalf("an encrypted key of %d bytes", len(encrypted))
+	}
+
+	point := encrypted[:enclave.PointSize]
+
+	oneTime, err := ecdh.P256().NewPublicKey(point)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	shared, err := wrapping.ECDH(oneTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gcm, nonce := sealOf(t, shared, point)
+
+	plain, err := gcm.Open(nil, nonce, encrypted[enclave.PointSize:], nil)
+	if err != nil {
+		t.Fatalf("the encrypted key does not open: %v", err)
+	}
+
+	return plain
+}
+
+// sealOf is the cipher and the nonce of one encrypted key: the X9.63
+// derivation with SHA-256 over the shared secret and the one-time public
+// point gives sixteen bytes of AES-128 key and sixteen of nonce.
+func sealOf(t *testing.T, shared, point []byte) (gcm cipher.AEAD, nonce []byte) {
+	t.Helper()
 
 	derivation := sha256.New()
 	derivation.Write(shared)
@@ -98,12 +139,12 @@ func encryptTo(t *testing.T, wrappingPoint, plain []byte) []byte {
 		t.Fatal(err)
 	}
 
-	gcm, err := cipher.NewGCMWithNonceSize(block, 16)
+	gcm, err = cipher.NewGCMWithNonceSize(block, 16)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	return gcm.Seal(point, derived[16:], plain, nil)
+	return gcm, derived[16:]
 }
 
 // p521Bytes is a P-521 key made by Go, as the framework takes one: 0x04,

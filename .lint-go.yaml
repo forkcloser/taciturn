@@ -26,6 +26,6 @@ golangci:
           main:
             allow:
               # The dependencies docs/design.md names, and no other.
-              - github.com/mycophonic/primordium
+              - go.farcloser.world/filesystem
               - golang.org/x/crypto
               - golang.org/x/sys

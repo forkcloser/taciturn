@@ -16,13 +16,13 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/mycophonic/primordium/filesystem/dirs"
+	"go.farcloser.world/filesystem/dirs"
 
 	"github.com/forkcloser/taciturn/internal/keystore"
 	"github.com/forkcloser/taciturn/internal/launchd"
 )
 
-// The application's name, for the directories primordium resolves.
+// The application's name, in the directories it keeps its files in.
 const appName = "taciturn"
 
 // The exit codes: 0 done, 1 refused or failed, 2 a usage error.
@@ -42,10 +42,7 @@ const (
 	privateDirMode = fs.FileMode(0o700)
 )
 
-var (
-	errUsage = errors.New("usage")
-	errHome  = errors.New("no home directory")
-)
+var errUsage = errors.New("usage")
 
 // locations are where everything lives, resolved once per run from the
 // user's home and overridable by flags.
@@ -59,13 +56,14 @@ type locations struct {
 }
 
 // resolve names the default locations without creating any: the
-// application's data directory as primordium's dirs would name it on
-// macOS, and the LaunchAgent's log directory. A command creates, private,
-// what it uses (docs/design.md, "Keys" and "The socket and the process").
+// application's data directory under the user's Application Support, and
+// the LaunchAgent's log directory. A command creates, private, what it
+// uses (docs/design.md, "Keys" and "The socket and the process"). Without a
+// home directory there is none of them, and the error is dirs.ErrNoHome.
 func resolve() (locations, error) {
 	home, err := dirs.HomeDir()
 	if err != nil {
-		return locations{}, fmt.Errorf("%w: %w", errHome, err)
+		return locations{}, fmt.Errorf("the default locations: %w", err)
 	}
 
 	data := filepath.Join(home, "Library", "Application Support", appName)

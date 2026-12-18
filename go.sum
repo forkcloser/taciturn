@@ -1,7 +1,7 @@
-github.com/forkcloser/go-filesystem v0.0.0-20261213235230-1b1e6882f6e9 h1:iYbFPvJmCUO2HeUujRbct9LjKAU/Nuuea/nflPDc6qM=
-github.com/forkcloser/go-filesystem v0.0.0-20261213235230-1b1e6882f6e9/go.mod h1:WgM5pU+67w7TW4IPc1x7g0MPZkPNLlRjcDMeVCuQHEk=
-github.com/forkcloser/go-xos v1.0.0-rc.1 h1:zdqsF6bIjGURgef6ZSY7lJn7XrGs53cKQgXScLFu2xE=
-github.com/forkcloser/go-xos v1.0.0-rc.1/go.mod h1:Q86v1/MuDQPc30BGkLmdH96uyCqM/C6Y+VPzp+dKPnQ=
+go.farcloser.world/filesystem v0.0.0-20261218225452-114ec694a6cc h1:rhj5j0fGMRNulWm0sRRrW5qL3iY6bgu6LpC9dMYxWck=
+go.farcloser.world/filesystem v0.0.0-20261218225452-114ec694a6cc/go.mod h1:Vp0aB3SmkdVXyOQlYTw4wL7lPsYlUdpjm3peXaYUPD8=
+go.farcloser.world/xos v1.0.0-rc.1.0.20261218041943-1ef59e0080c0 h1:DL5YPHoAlX47iRn38E7ZqdP1nt33jXLuaVlvaEqJAQE=
+go.farcloser.world/xos v1.0.0-rc.1.0.20261218041943-1ef59e0080c0/go.mod h1:CH9tTFShDzeq7K91bYqsfW48+ntwInBbFcEJuBPWyBI=
 golang.org/x/crypto v0.62.0 h1:fnfBGeDTM7ALeYoo88VbAksoKfWscObCOiUvImAbwZo=
 golang.org/x/crypto v0.62.0/go.mod h1:qywgRrkk8CUzHAezvsBJWGQjrBXHTAgebh8POubonFg=
 golang.org/x/sys v0.51.0 h1:GiQbI5SIsPK6ijvHbEJTccHfVpu1NeUOzk2I0ojkU/s=

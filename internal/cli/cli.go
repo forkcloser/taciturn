@@ -16,7 +16,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/forkcloser/go-filesystem/dirs"
+	"go.farcloser.world/filesystem/dirs"
 
 	"github.com/forkcloser/taciturn/internal/keystore"
 	"github.com/forkcloser/taciturn/internal/launchd"

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/forkcloser/go-filesystem"
+	"go.farcloser.world/filesystem"
 )
 
 // Label is the LaunchAgent's name in launchd.

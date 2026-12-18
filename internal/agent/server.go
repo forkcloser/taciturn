@@ -12,8 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/forkcloser/go-filesystem/flock"
-	"github.com/forkcloser/go-filesystem/pathcheck"
+	"go.farcloser.world/filesystem/flock"
+	"go.farcloser.world/filesystem/pathcheck"
 
 	"github.com/forkcloser/taciturn/internal/keystore"
 )

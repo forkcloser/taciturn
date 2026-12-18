@@ -12,8 +12,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/forkcloser/go-filesystem"
-	"github.com/forkcloser/go-filesystem/flock"
+	"go.farcloser.world/filesystem"
+	"go.farcloser.world/filesystem/flock"
 )
 
 const (

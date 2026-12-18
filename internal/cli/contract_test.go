@@ -120,6 +120,51 @@ func deleteSeeded(t *testing.T, store, name, key string) bool {
 	return false
 }
 
+// seedWrapped puts a wrapped key in a fresh store without the enclave: a
+// real P-521 public key, and for its encrypted key bytes no enclave key
+// decrypts.
+func seedWrapped(t *testing.T, name string) (string, keystore.Record) {
+	t.Helper()
+
+	dir := filepath.Join(t.TempDir(), "keys")
+
+	store, err := keystore.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	private, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	point, err := private.PublicKey.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	public, err := protocol.ECDSAPublicKey(protocol.AlgorithmECDSAP521, point)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	record := keystore.Record{
+		Fingerprint:  protocol.Fingerprint(public),
+		Name:         name,
+		PublicKey:    public,
+		EncryptedKey: bytes.Repeat([]byte{0xA5}, 280),
+		Class:        keystore.ClassAfterFirstUnlock,
+		Created:      time.Date(2026, time.December, 13, 9, 0, 0, 0, time.UTC),
+		Policy:       policy.Policy{Peers: []string{policy.PeerAny}},
+	}
+
+	if err := store.Create(record); err != nil {
+		t.Fatal(err)
+	}
+
+	return dir, record
+}
+
 func TestExitCodes(t *testing.T) {
 	t.Parallel()
 
@@ -175,7 +220,7 @@ func TestListAndShow(t *testing.T) {
 	}
 
 	code, out, _ = run(t, "key", "show", "bot", "-store", store)
-	if code != 0 || !strings.Contains(out, record.Fingerprint) {
+	if code != 0 || !strings.Contains(out, record.Fingerprint) || !strings.Contains(out, "enclave-p256") {
 		t.Fatalf("exit %d: %s", code, out)
 	}
 
@@ -447,26 +492,87 @@ func tree(t *testing.T, dir string) map[string]string {
 	return files
 }
 
+// A wrapped key is listed, shown and written to an allowed-signers file in
+// its own algorithm, and named by its kind; its encrypted key is the
+// record's and is printed nowhere.
+func TestAWrappedKeyIsShownAsItsKind(t *testing.T) {
+	t.Parallel()
+
+	store, record := seedWrapped(t, "bot")
+	public := base64.StdEncoding.EncodeToString(record.PublicKey)
+	encrypted := base64.StdEncoding.EncodeToString(record.EncryptedKey)
+
+	code, out, _ := run(t, "key", "list", "-store", store, "-format", "ssh")
+	if code != 0 || out != protocol.AlgorithmECDSAP521+" "+public+" bot\n" {
+		t.Fatalf("list: exit %d: %q", code, out)
+	}
+
+	code, out, _ = run(t, "key", "signers", "bot", "-store", store, "-principal", "bot@example.com")
+	want := `bot@example.com namespaces="git",valid-after="20261213090000Z" ` + protocol.AlgorithmECDSAP521 + " " + public + "\n"
+
+	if code != 0 || out != want {
+		t.Fatalf("signers: exit %d:\n%s\nwant\n%s", code, out, want)
+	}
+
+	for _, format := range []string{"console", "json"} {
+		for _, command := range [][]string{{"key", "show", "bot"}, {"key", "list"}} {
+			code, out, _ = run(t, append(command, "-store", store, "-format", format)...)
+			if code != 0 || !strings.Contains(out, "wrapped-p521") ||
+				!strings.Contains(out, protocol.AlgorithmECDSAP521+" ") {
+				t.Fatalf("%v as %s: exit %d: %s", command, format, code, out)
+			}
+
+			if strings.Contains(out, encrypted) || strings.Contains(out, "encrypted") {
+				t.Fatalf("%v as %s prints the encrypted key: %s", command, format, out)
+			}
+		}
+	}
+}
+
 // Creating a key needs the enclave; where it cannot be reached the command
 // says so and refuses, leaving the store untouched.
 func TestCreateWithoutTheEnclave(t *testing.T) {
 	t.Parallel()
 
 	store := filepath.Join(t.TempDir(), "keys")
+	answered := false
 
-	code, _, errOut := run(t, "key", "create", "bot", "-store", store, "-use", "locked", "-peers", "any")
-	if code == 0 {
-		// On the hardware lane the key is real: it leaves the keychain
-		// before the test steps aside.
-		if code, _, errOut = run(t, "key", "delete", "bot", "-store", store, "-yes"); code != 0 {
-			t.Fatalf("deleting the key the enclave made: exit %d: %s", code, errOut)
+	for _, kind := range []string{"enclave-p256", "wrapped-p521"} {
+		code, _, errOut := run(
+			t,
+			"key",
+			"create",
+			"bot",
+			"-store",
+			store,
+			"-kind",
+			kind,
+			"-use",
+			"locked",
+			"-peers",
+			"any",
+		)
+		if code == 0 {
+			// On the hardware lane the key is real: it leaves the keychain
+			// before the test steps aside.
+			if code, _, errOut = run(t, "key", "delete", "bot", "-store", store, "-yes"); code != 0 {
+				t.Fatalf("deleting the %s key the enclave made: exit %d: %s", kind, code, errOut)
+			}
+
+			answered = true
+
+			continue
 		}
 
-		t.Skip("the enclave answered: this process is outside the sandbox")
+		// The enclave's own refusal, which the refusal of a kind does not
+		// say.
+		if !strings.Contains(errOut, enclave.ErrUnavailable.Error()) {
+			t.Fatalf("%s: exit %d: %s", kind, code, errOut)
+		}
 	}
 
-	if !strings.Contains(errOut, "enclave") {
-		t.Fatalf("exit %d: %s", code, errOut)
+	if answered {
+		t.Skip("the enclave answered: this process is outside the sandbox")
 	}
 
 	code, out, _ := run(t, "key", "list", "-store", store, "-format", "ssh")
@@ -474,14 +580,21 @@ func TestCreateWithoutTheEnclave(t *testing.T) {
 		t.Fatalf("store after a refused create: %q", out)
 	}
 
-	code, _, errOut = run(t, "key", "create", "bot", "-store", store)
+	// There is no default kind: without -kind the command refuses before
+	// it touches the enclave or the store, whatever else it was given.
+	code, _, errOut := run(t, "key", "create", "bot", "-store", store, "-use", "locked", "-peers", "any")
+	if code != 1 || !strings.Contains(errOut, "-kind must be enclave-p256 or wrapped-p521") {
+		t.Fatalf("create without -kind: exit %d: %s", code, errOut)
+	}
+
+	code, _, errOut = run(t, "key", "create", "bot", "-store", store, "-kind", "wrapped-p521")
 	if code != 1 || !strings.Contains(errOut, "-use") {
 		t.Fatalf("create without -use: exit %d: %s", code, errOut)
 	}
 
 	// Nothing is assumed about who may ask: without -peers the command
 	// refuses before it touches the enclave or the store.
-	code, _, errOut = run(t, "key", "create", "bot", "-store", store, "-use", "locked")
+	code, _, errOut = run(t, "key", "create", "bot", "-store", store, "-kind", "wrapped-p521", "-use", "locked")
 	if code != 1 || !strings.Contains(errOut, "-peers is required") {
 		t.Fatalf("create without -peers: exit %d: %s", code, errOut)
 	}
@@ -833,7 +946,20 @@ func TestPeers(t *testing.T) {
 		t.Fatalf("peers alone lists: exit %d: %s", code, out)
 	}
 
-	code, _, errOut = run(t, "key", "create", "bot2", "-store", store, "-use", "locked", "-peers", "any,")
+	code, _, errOut = run(
+		t,
+		"key",
+		"create",
+		"bot2",
+		"-store",
+		store,
+		"-kind",
+		"enclave-p256",
+		"-use",
+		"locked",
+		"-peers",
+		"any,",
+	)
 	if code != 1 || !strings.Contains(errOut, "invalid peer entry") {
 		t.Fatalf("create with a bad peer: exit %d: %s", code, errOut)
 	}

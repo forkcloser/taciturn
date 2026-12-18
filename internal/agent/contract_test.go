@@ -18,6 +18,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,11 +103,61 @@ func botKey(t *testing.T, name string, pol policy.Policy) keystore.Record {
 	}
 }
 
+// wrappedBotKey is botKey for a key of the wrapped kind: a P-521 public key
+// that x/crypto can parse, and an encrypted key that no enclave key opens.
+func wrappedBotKey(t *testing.T, name string, pol policy.Policy) keystore.Record {
+	t.Helper()
+
+	private, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	point, err := private.PublicKey.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	blob, err := protocol.ECDSAPublicKey(protocol.AlgorithmECDSAP521, point)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	record := botKey(t, name, pol)
+	record.PublicKey = blob
+	record.Fingerprint = protocol.Fingerprint(blob)
+	record.EncryptedKey = make([]byte, 280)
+
+	_, _ = rand.Read(record.EncryptedKey)
+
+	return record
+}
+
+// algorithmOf is the algorithm a public key blob names: what a client that
+// uses the key asks for.
+func algorithmOf(keyBlob []byte) string {
+	var named struct {
+		Name string
+		Rest []byte `ssh:"rest"`
+	}
+
+	if err := ssh.Unmarshal(keyBlob, &named); err != nil {
+		panic(err)
+	}
+
+	return named.Name
+}
+
 func sessionID() []byte {
 	return bytes.Repeat([]byte{0x42}, 32)
 }
 
 func userauth(sid []byte, user string, keyBlob []byte) []byte {
+	return userauthAs(sid, user, algorithmOf(keyBlob), keyBlob)
+}
+
+// userauthAs is userauth naming an algorithm of the caller's choosing.
+func userauthAs(sid []byte, user, algorithm string, keyBlob []byte) []byte {
 	return ssh.Marshal(struct {
 		SessionID []byte
 		Type      byte
@@ -116,7 +167,7 @@ func userauth(sid []byte, user string, keyBlob []byte) []byte {
 		Sig       bool
 		Algorithm string
 		Key       []byte
-	}{sid, 50, user, "ssh-connection", "publickey", true, protocol.AlgorithmECDSAP256, keyBlob})
+	}{sid, 50, user, "ssh-connection", "publickey", true, algorithm, keyBlob})
 }
 
 // hostbound is the userauth data in OpenSSH's host-bound form: the method
@@ -132,7 +183,7 @@ func hostbound(sid []byte, user string, keyBlob, hostBlob []byte) []byte {
 		Algorithm string
 		Key       []byte
 		Host      []byte
-	}{sid, 50, user, "ssh-connection", "publickey-hostbound-v00@openssh.com", true, protocol.AlgorithmECDSAP256, keyBlob, hostBlob})
+	}{sid, 50, user, "ssh-connection", "publickey-hostbound-v00@openssh.com", true, algorithmOf(keyBlob), keyBlob, hostBlob})
 }
 
 func sshsig(namespace string) []byte {
@@ -612,6 +663,85 @@ func TestAllowedSignatureNeedsTheEnclave(t *testing.T) {
 	if _, err := client.Sign(key, sshsig("git")); err == nil {
 		t.Fatal("a signature came from a blob that is not the enclave's")
 	}
+}
+
+// A wrapped key is listed as the P-521 key it is, beside an enclave key;
+// what the policy allows for it reaches its enclave key, which this record
+// has none of, and the log says where it stopped; and a request that names
+// it under the other key's algorithm is refused by the rule, before any key
+// is asked for.
+func TestAWrappedKeyIsServedAsItsKind(t *testing.T) {
+	t.Parallel()
+	requirePeerIdentity(t)
+
+	r, log := logged(t, agent.Config{})
+	h := newHost(t)
+
+	enclaveKey := botKey(t, "bot", github(h))
+	wrapped := wrappedBotKey(t, "next", github(h))
+
+	for _, record := range []keystore.Record{enclaveKey, wrapped} {
+		if err := r.store.Create(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	client := r.client(t)
+
+	keys, err := client.List()
+	if err != nil || len(keys) != 2 {
+		t.Fatalf("list: %v %v", keys, err)
+	}
+
+	var listed *sshagent.Key
+
+	for _, key := range keys {
+		if bytes.Equal(key.Marshal(), wrapped.PublicKey) {
+			listed = key
+		}
+	}
+
+	if listed == nil || listed.Type() != protocol.AlgorithmECDSAP521 || listed.Comment != "next" {
+		t.Fatalf("the wrapped key as listed: %v", listed)
+	}
+
+	if _, err = client.Sign(listed, sshsig("git")); err == nil {
+		t.Fatal("a signature came from an encrypted key that no enclave key opens")
+	}
+
+	// The listing, then this.
+	refused := log.last(t, 2)
+	expect(t, refused, map[string]any{
+		"outcome": "refuse", "request": "sign", "rule": policy.RuleAllowedSSHSig,
+		"key": wrapped.Fingerprint, "name": "next",
+	})
+
+	if text, isText := refused["error"].(string); !isText || !strings.Contains(text, "wrapped key") {
+		t.Fatalf("the refusal does not say it is the wrapped key's: %v", refused)
+	}
+
+	if _, err = client.Extension(protocol.ExtensionSessionBind, h.bind(t, sessionID(), false)); err != nil {
+		t.Fatal(err)
+	}
+
+	asP256 := userauthAs(sessionID(), "git", protocol.AlgorithmECDSAP256, wrapped.PublicKey)
+	if _, err = client.Sign(listed, asP256); err == nil {
+		t.Fatal("a P-521 key signed a request that names P-256")
+	}
+
+	expect(t, log.last(t, 4), map[string]any{
+		"outcome": "refuse", "request": "sign", "rule": policy.RuleAlgorithm, "key": wrapped.Fingerprint,
+	})
+
+	// Asked for as what it is, the rule allows it and the enclave key is
+	// what is missing.
+	if _, err = client.Sign(listed, userauth(sessionID(), "git", wrapped.PublicKey)); err == nil {
+		t.Fatal("a signature came from an encrypted key that no enclave key opens")
+	}
+
+	expect(t, log.last(t, 5), map[string]any{
+		"outcome": "refuse", "request": "sign", "rule": policy.RuleAllowedAuth, "key": wrapped.Fingerprint,
+	})
 }
 
 func TestPeerPolicy(t *testing.T) {

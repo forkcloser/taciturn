@@ -635,8 +635,8 @@ and both will move. What is built so that taciturn follows without being rebuilt
 - A kind is the enclave package's (Keys). A composite key such as `ssh-mldsa87-p384`,
   encrypted to an enclave key as a P-521 key is, or a key the enclave holds through
   another API than the C one, is a kind: its algorithm in `protocol`, its making and its
-  signature in the enclave package, and no change to the store's rules, the policy or
-  the audit log.
+  signature in the enclave package, one line in the store's rule of what a kind's record
+  holds, and no change to the policy or the audit log.
 - How a wrapped key is encrypted is that kind's own. Encrypting it to a second enclave
   key of another family as well changes that kind and its records, and nothing else.
 - A certificate is a second public form of a key, issued by whoever the servers trust:

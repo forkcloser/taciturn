@@ -1,6 +1,7 @@
 package keystore
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -117,8 +118,8 @@ func (s *Store) Create(record Record) error {
 // Edit changes one key's record, named by its name or its fingerprint. The
 // record is read, handed to change and written back under the store's lock,
 // so of two edits at once neither is lost. change may alter anything but
-// the key: a record that comes back with another fingerprint or public key
-// is ErrInvalid. A name another key holds is ErrExists, a key not in the
+// the key: a record that comes back with another fingerprint, public key or
+// encrypted key is ErrInvalid. A name another key holds is ErrExists, a key not in the
 // store ErrNotFound; an error from change is returned as it is. Nothing is
 // written unless all of it holds. The record as written is returned.
 func (s *Store) Edit(nameOrFingerprint string, change func(*Record) error) (Record, error) {
@@ -356,13 +357,17 @@ func (s *Store) editLocked(handle string, byFingerprint bool, change func(*Recor
 		return Record{}, fmt.Errorf("key %s: %w", handle, ErrNotFound)
 	}
 
+	// The change is given bytes of its own: what it writes where the key
+	// is would otherwise be written into the record it is compared with.
 	edited := current
+	edited.PublicKey = bytes.Clone(current.PublicKey)
+	edited.EncryptedKey = bytes.Clone(current.EncryptedKey)
 
 	if err := change(&edited); err != nil {
 		return Record{}, err
 	}
 
-	if edited.Fingerprint != current.Fingerprint {
+	if edited.Fingerprint != current.Fingerprint || !bytes.Equal(edited.EncryptedKey, current.EncryptedKey) {
 		return Record{}, fmt.Errorf("an edit cannot change the key %s: %w", current.Fingerprint, ErrInvalid)
 	}
 

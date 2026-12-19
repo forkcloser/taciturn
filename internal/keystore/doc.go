@@ -1,6 +1,11 @@
 // Package keystore keeps the agent's records on disk: for each key, what
-// the key is and what it may do. The key itself lives in the keychain
-// (package enclave), under the key's fingerprint as its label.
+// the key is and what it may do. An enclave key lives in the keychain
+// (package enclave), under the key's fingerprint as its label. A wrapped
+// key is in its record, encrypted to an enclave key that lives in the
+// keychain under that label; the store keeps the encrypted key and knows
+// nothing of how it opens. Which of the two a key is, no field says: a
+// P-256 public key without an encrypted key, or a P-521 one with it, and a
+// record that is neither is refused.
 //
 // The store is one directory, created private (0700), holding one file per
 // key named by its fingerprint: <id>.json, the Record, rewritten atomically
@@ -26,5 +31,6 @@
 // Limits: a name is 1 to MaxNameLength characters of letters, digits, '.',
 // '_', '@' and '-', not starting with '.' or '-'; a record file is at most
 // 64 KiB, and one larger is ErrCorrupt unread; a v0.1 blob is at most
-// MaxBlob bytes (an enclave blob is a few hundred).
+// MaxBlob bytes (an enclave blob is a few hundred); an encrypted key is at
+// most MaxEncryptedKey bytes (a P-521 key's is 280).
 package keystore

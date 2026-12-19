@@ -9,9 +9,13 @@
 // (package protocol), and answers:
 //
 //   - request-identities: the keys the policy lists to this connection;
-//   - sign-request: the signature, when the policy allows it, made by the
-//     enclave with the key the keychain holds under the record's
-//     fingerprint, checked against the record's public key first;
+//   - sign-request: the signature, when the policy allows it, in the form
+//     of the key's algorithm. An enclave key signs in the chip: the key the
+//     keychain holds under the record's fingerprint, checked against the
+//     record's public key first. A wrapped key signs in this process, for
+//     the time of the signature: the enclave key under that fingerprint
+//     opens the record's encrypted key, and nothing of it is kept
+//     (package enclave, SignWrapped);
 //   - extension session-bind@openssh.com: recorded once the host key's
 //     signature over the session identifier verifies; a second binding
 //     that is not the same, or one that does not verify, refuses and marks

@@ -37,6 +37,11 @@ var (
 		str([]byte("nistp256")),
 		str(bytes.Repeat([]byte{5}, 65)),
 	)
+	p521KeyBlob = cat(
+		str([]byte(protocol.AlgorithmECDSAP521)),
+		str([]byte("nistp521")),
+		str(bytes.Repeat([]byte{4}, 133)),
+	)
 	githubKey    = cat(str([]byte("ssh-ed25519")), str(bytes.Repeat([]byte{1}, 32)))
 	otherHostKey = cat(str([]byte("ssh-ed25519")), str(bytes.Repeat([]byte{2}, 32)))
 	sessionID    = bytes.Repeat([]byte{0xAB}, 32)
@@ -113,7 +118,43 @@ func TestAuthenticationWithinADestination(t *testing.T) {
 
 	data := userauthFor(sessionID, "git", protocol.AlgorithmECDSAP256, keyBlob)
 	expect(t, policy.Sign(bound(githubKey), github(), keyBlob, data), true, policy.RuleAllowedAuth)
+
+	// A P-521 key the same, asked for by its own algorithm.
+	data = userauthFor(sessionID, "git", protocol.AlgorithmECDSAP521, p521KeyBlob)
+	expect(t, policy.Sign(bound(githubKey), github(), p521KeyBlob, data), true, policy.RuleAllowedAuth)
+
+	data = hostboundFor(sessionID, "git", protocol.AlgorithmECDSAP521, p521KeyBlob, githubKey)
+	expect(t, policy.Sign(bound(githubKey), github(), p521KeyBlob, data), true, policy.RuleAllowedAuth)
+
 	expect(t, policy.Visible(bound(githubKey), github()), true, policy.RuleVisibleBound)
+}
+
+// A key speaks one algorithm, its own: a request that names another is
+// refused, whichever of the two the agent knows it names, and so is one
+// for a key whose blob is not a key's.
+func TestTheAlgorithmIsTheKeys(t *testing.T) {
+	t.Parallel()
+
+	notAKey := cat(str([]byte(protocol.AlgorithmECDSAP256)), str([]byte("nistp256")), str([]byte("short")))
+
+	for name, c := range map[string]struct {
+		key       []byte
+		algorithm string
+	}{
+		"a P-256 key asked for as P-521":      {keyBlob, protocol.AlgorithmECDSAP521},
+		"a P-521 key asked for as P-256":      {p521KeyBlob, protocol.AlgorithmECDSAP256},
+		"a P-521 key asked for as ed25519":    {p521KeyBlob, "ssh-ed25519"},
+		"a P-521 key asked for as P-384":      {p521KeyBlob, "ecdsa-sha2-nistp384"},
+		"a blob that is no key, as its name":  {notAKey, protocol.AlgorithmECDSAP256},
+		"an ed25519 host key used as the key": {githubKey, "ssh-ed25519"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			data := userauthFor(sessionID, "git", c.algorithm, c.key)
+			expect(t, policy.Sign(bound(githubKey), github(), c.key, data), false, policy.RuleAlgorithm)
+		})
+	}
 }
 
 func TestSSHSigWithinANamespace(t *testing.T) {

@@ -31,9 +31,14 @@ type Record struct {
 	// Name is the operator's handle for the key, unique in the store.
 	Name string `json:"name"`
 	// PublicKey is the key's OpenSSH wire blob.
-	PublicKey []byte    `json:"publicKey"`
-	Class     Class     `json:"class"`
-	Created   time.Time `json:"created"`
+	PublicKey []byte `json:"publicKey"`
+	// EncryptedKey is, for a wrapped key, the private key as its enclave
+	// key encrypted it; the record of an enclave key has none. No field
+	// names a key's kind: it is the public key's algorithm and whether
+	// this is there (docs/design.md, "Keys").
+	EncryptedKey []byte    `json:"encryptedKey,omitempty"`
+	Class        Class     `json:"class"`
+	Created      time.Time `json:"created"`
 	// Retired is set when the agent must no longer serve the key.
 	Retired *time.Time    `json:"retired,omitempty"`
 	Policy  policy.Policy `json:"policy"`
@@ -42,10 +47,11 @@ type Record struct {
 	Successor   string `json:"successor,omitempty"`
 }
 
-// The bounds on a name and a blob.
+// The bounds on a name, a blob and an encrypted key.
 const (
-	MaxNameLength = 64
-	MaxBlob       = 4096
+	MaxNameLength   = 64
+	MaxBlob         = 4096
+	MaxEncryptedKey = 1024
 )
 
 const fingerprintPrefix = "SHA256:"
@@ -88,6 +94,18 @@ func ValidateFingerprint(fingerprint string) error {
 	return nil
 }
 
+// Algorithm is the signature algorithm of the record's key, as the ssh
+// protocol names it, or nothing when the public key is not one the store
+// takes; no record the store gives out is such.
+func (r Record) Algorithm() string {
+	algorithm, _, err := protocol.ECDSAPublicKeyPoint(r.PublicKey)
+	if err != nil {
+		return ""
+	}
+
+	return algorithm
+}
+
 // validate checks a record the caller hands in.
 func (r Record) validate() error {
 	if err := ValidateName(r.Name); err != nil {
@@ -102,8 +120,21 @@ func (r Record) validate() error {
 		return fmt.Errorf("record without a creation time: %w", ErrInvalid)
 	}
 
-	if _, err := protocol.ECDSAP256PublicKeyPoint(r.PublicKey); err != nil {
+	algorithm, _, err := protocol.ECDSAPublicKeyPoint(r.PublicKey)
+	if err != nil {
 		return fmt.Errorf("public key: %w", ErrInvalid)
+	}
+
+	// The two kinds of key, and nothing else: how an encrypted key is made
+	// and what it has to be is the enclave package's to know.
+	switch {
+	case algorithm == protocol.AlgorithmECDSAP256 && len(r.EncryptedKey) == 0:
+	case algorithm == protocol.AlgorithmECDSAP521 && len(r.EncryptedKey) > 0 && len(r.EncryptedKey) <= MaxEncryptedKey:
+	default:
+		return fmt.Errorf(
+			"an %s key with an encrypted key of %d bytes is no kind of key: %w",
+			algorithm, len(r.EncryptedKey), ErrInvalid,
+		)
 	}
 
 	if want := protocol.Fingerprint(r.PublicKey); r.Fingerprint != want {

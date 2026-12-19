@@ -9,6 +9,7 @@ package keystore_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -52,6 +53,26 @@ func key(tb testing.TB, name string, seed byte) (keystore.Record, []byte) {
 	}
 
 	return record, bytes.Repeat([]byte{0xE0 | seed}, 324)
+}
+
+// wrappedKey is key's record for a key of the wrapped kind: a P-521 public
+// key, and an encrypted key of the size a P-521 key's has.
+func wrappedKey(tb testing.TB, name string, seed byte) keystore.Record {
+	tb.Helper()
+
+	point := append([]byte{4}, bytes.Repeat([]byte{seed}, 132)...)
+
+	blob, err := protocol.ECDSAPublicKey(protocol.AlgorithmECDSAP521, point)
+	if err != nil {
+		tb.Fatal(err)
+	}
+
+	record, _ := key(tb, name, seed)
+	record.PublicKey = blob
+	record.Fingerprint = protocol.Fingerprint(blob)
+	record.EncryptedKey = bytes.Repeat([]byte{0xC0 | seed}, 280)
+
+	return record
 }
 
 func open(t *testing.T) *keystore.Store {
@@ -174,6 +195,220 @@ func TestCreateThenRead(t *testing.T) {
 	}
 }
 
+// A key of either kind is kept whole, and says which algorithm it speaks;
+// the record of an enclave key has no encrypted key in its file at all.
+func TestBothKindsAreKept(t *testing.T) {
+	t.Parallel()
+
+	store := open(t)
+	enclaveKey, _ := key(t, "bot", 1)
+	wrapped := wrappedKey(t, "next", 2)
+
+	for _, record := range []keystore.Record{enclaveKey, wrapped} {
+		if err := store.Create(record); err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := store.Get(record.Fingerprint)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if !sameRecord(got, record) {
+			t.Fatalf("got %+v\nwant %+v", got, record)
+		}
+	}
+
+	if got := enclaveKey.Algorithm(); got != protocol.AlgorithmECDSAP256 {
+		t.Fatalf("an enclave key speaks %q", got)
+	}
+
+	if got := wrapped.Algorithm(); got != protocol.AlgorithmECDSAP521 {
+		t.Fatalf("a wrapped key speaks %q", got)
+	}
+
+	if got := (keystore.Record{PublicKey: []byte("ssh-ed25519")}).Algorithm(); got != "" {
+		t.Fatalf("a key the store does not take speaks %q", got)
+	}
+
+	onDisk, err := os.ReadFile(recordFile(store, enclaveKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if bytes.Contains(onDisk, []byte("encryptedKey")) {
+		t.Fatalf("the record of an enclave key names an encrypted key:\n%s", onDisk)
+	}
+
+	onDisk, err = os.ReadFile(recordFile(store, wrapped))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !bytes.Contains(onDisk, []byte(`"encryptedKey": "`)) {
+		t.Fatalf("the record of a wrapped key holds no encrypted key:\n%s", onDisk)
+	}
+}
+
+// A record is one of the two kinds or it is refused: the public key's
+// algorithm and the encrypted key have to agree.
+func TestARecordThatIsNoKindIsRefused(t *testing.T) {
+	t.Parallel()
+
+	enclaveKey, _ := key(t, "bot", 1)
+	wrapped := wrappedKey(t, "next", 2)
+
+	withEncrypted := enclaveKey
+	withEncrypted.EncryptedKey = wrapped.EncryptedKey
+
+	withoutEncrypted := wrapped
+	withoutEncrypted.EncryptedKey = nil
+
+	emptyEncrypted := wrapped
+	emptyEncrypted.EncryptedKey = []byte{}
+
+	tooLong := wrapped
+	tooLong.EncryptedKey = make([]byte, keystore.MaxEncryptedKey+1)
+
+	longest := wrapped
+	longest.EncryptedKey = make([]byte, keystore.MaxEncryptedKey)
+
+	for name, record := range map[string]keystore.Record{
+		"a P-256 key with an encrypted key":       withEncrypted,
+		"a P-521 key without one":                 withoutEncrypted,
+		"a P-521 key with an empty one":           emptyEncrypted,
+		"a P-521 key with one beyond the bound":   tooLong,
+		"a P-256 key with one beyond the bound":   {Name: "x", PublicKey: enclaveKey.PublicKey, EncryptedKey: tooLong.EncryptedKey},
+		"a P-521 key under a P-256 fingerprint":   {Name: "x", PublicKey: wrapped.PublicKey, Fingerprint: enclaveKey.Fingerprint},
+		"a P-521 key whose public key is cut off": {Name: "x", PublicKey: wrapped.PublicKey[:len(wrapped.PublicKey)-1]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			store := open(t)
+
+			if record.Class == "" {
+				record.Class, record.Created = enclaveKey.Class, enclaveKey.Created
+			}
+
+			if err := store.Create(record); !errors.Is(err, keystore.ErrInvalid) {
+				t.Fatalf("create: %v, want ErrInvalid", err)
+			}
+
+			// The same record already on disk is corruption, and nothing
+			// of the store is served.
+			good, _ := key(t, "good", 3)
+			if err := store.Create(good); err != nil {
+				t.Fatal(err)
+			}
+
+			data, err := json.Marshal(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			onDisk := filepath.Join(store.Dir(), fileID(protocol.Fingerprint(record.PublicKey))+".json")
+			if err = os.WriteFile(onDisk, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err = store.List(); !errors.Is(err, keystore.ErrCorrupt) {
+				t.Fatalf("list beside such a record: %v, want ErrCorrupt", err)
+			}
+		})
+	}
+
+	store := open(t)
+	if err := store.Create(longest); err != nil {
+		t.Fatalf("an encrypted key at the bound: %v", err)
+	}
+}
+
+// An edit changes what a key may do, never the key: not its encrypted key
+// either.
+func TestEditCannotChangeTheEncryptedKey(t *testing.T) {
+	t.Parallel()
+
+	store := open(t)
+	wrapped := wrappedKey(t, "bot", 1)
+
+	if err := store.Create(wrapped); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, change := range map[string]func(*keystore.Record){
+		"another": func(r *keystore.Record) { r.EncryptedKey = bytes.Repeat([]byte{7}, 280) },
+		"one bit": func(r *keystore.Record) { r.EncryptedKey = bytes.Clone(r.EncryptedKey); r.EncryptedKey[9] ^= 1 },
+		// The same, written where the record's bytes are.
+		"one bit in place": func(r *keystore.Record) { r.EncryptedKey[9] ^= 1 },
+		"another in place": func(r *keystore.Record) { copy(r.EncryptedKey, bytes.Repeat([]byte{7}, 280)) },
+		"another over it": func(r *keystore.Record) {
+			r.EncryptedKey = append(r.EncryptedKey[:0], bytes.Repeat([]byte{7}, 280)...)
+		},
+		"none": func(r *keystore.Record) { r.EncryptedKey = nil },
+	} {
+		_, err := store.Edit("bot", func(r *keystore.Record) error {
+			change(r)
+
+			return nil
+		})
+		if !errors.Is(err, keystore.ErrInvalid) {
+			t.Fatalf("an edit to %s encrypted key: %v, want ErrInvalid", name, err)
+		}
+	}
+
+	got, err := store.Get(wrapped.Fingerprint)
+	if err != nil || !sameRecord(got, wrapped) {
+		t.Fatalf("after refused edits: %+v %v", got, err)
+	}
+
+	// What an edit is for still works on a wrapped key.
+	edited, err := store.Edit("bot", func(r *keystore.Record) error {
+		r.Policy.Namespaces = []string{"git", "file"}
+
+		return nil
+	})
+	if err != nil || !bytes.Equal(edited.EncryptedKey, wrapped.EncryptedKey) || len(edited.Policy.Namespaces) != 2 {
+		t.Fatalf("an edit of the policy: %+v %v", edited, err)
+	}
+}
+
+// A rotation's successor may be of the other kind: it takes the name and
+// the policy, and keeps its own key.
+func TestRotateToTheOtherKind(t *testing.T) {
+	t.Parallel()
+
+	store := open(t)
+	current, _ := key(t, "bot", 1)
+
+	if err := store.Create(current); err != nil {
+		t.Fatal(err)
+	}
+
+	successor := wrappedKey(t, "ignored", 2)
+
+	rotated, written, err := store.Rotate(current, "bot@2026-12-13", successor)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if rotated.Algorithm() != protocol.AlgorithmECDSAP256 || len(rotated.EncryptedKey) != 0 ||
+		rotated.Successor != successor.Fingerprint {
+		t.Fatalf("the key rotated: %+v", rotated)
+	}
+
+	if written.Name != "bot" || written.Algorithm() != protocol.AlgorithmECDSAP521 ||
+		!bytes.Equal(written.EncryptedKey, successor.EncryptedKey) || written.Predecessor != current.Fingerprint ||
+		!samePolicy(written.Policy, current.Policy) {
+		t.Fatalf("the successor: %+v", written)
+	}
+
+	got, err := store.Lookup("bot")
+	if err != nil || !sameRecord(got, written) {
+		t.Fatalf("lookup after the rotation: %+v %v", got, err)
+	}
+}
+
 func TestCreateRefusesDuplicates(t *testing.T) {
 	t.Parallel()
 
@@ -213,7 +448,7 @@ func TestCreateRefusesBadInput(t *testing.T) {
 		"bad class":         func(r *keystore.Record) { r.Class = "always" },
 		"no creation time":  func(r *keystore.Record) { r.Created = time.Time{} },
 		"wrong fingerprint": func(r *keystore.Record) { r.Fingerprint = "SHA256:" + r.Fingerprint[8:] + "A" },
-		"not a P-256 key":   func(r *keystore.Record) { r.PublicKey = []byte("ssh-ed25519") },
+		"not an ECDSA key":  func(r *keystore.Record) { r.PublicKey = []byte("ssh-ed25519") },
 		"bad predecessor":   func(r *keystore.Record) { r.Predecessor = "bot" },
 		"bad successor":     func(r *keystore.Record) { r.Successor = "SHA256:short" },
 	}
@@ -947,7 +1182,7 @@ func overwrite(t *testing.T, path string, data []byte, perm os.FileMode) {
 // sameRecord compares records field by field, times by Equal.
 func sameRecord(a, b keystore.Record) bool {
 	if a.Fingerprint != b.Fingerprint || a.Name != b.Name || !bytes.Equal(a.PublicKey, b.PublicKey) ||
-		a.Class != b.Class {
+		!bytes.Equal(a.EncryptedKey, b.EncryptedKey) || a.Class != b.Class {
 		return false
 	}
 

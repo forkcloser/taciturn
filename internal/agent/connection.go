@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/big"
 	"net"
 	"strconv"
 	"strings"
@@ -23,6 +24,7 @@ import (
 var (
 	errKeyRetired = errors.New("key retired")
 	errKeyUnknown = errors.New("key unknown")
+	errNoKind     = errors.New("stored public key: no kind of key speaks its algorithm")
 )
 
 // The audit record's attribute for the shape of signed data.
@@ -219,7 +221,7 @@ func (c *connection) sign(payload []byte) protocol.Message {
 		return protocol.Failure()
 	}
 
-	signature, err := signWithEnclave(record, request.Data)
+	signature, err := signWithKey(record, request.Data)
 	if err != nil {
 		c.audit("refuse", append(attrs, "error", err.Error())...)
 
@@ -289,32 +291,59 @@ func describe(data []byte) []any {
 	return []any{attrData, "other"}
 }
 
-// signWithEnclave loads the key from the keychain by its fingerprint,
-// checks it against the record's public key, and signs.
-func signWithEnclave(record keystore.Record, data []byte) ([]byte, error) {
-	point, err := protocol.ECDSAP256PublicKeyPoint(record.PublicKey)
+// signWithKey signs with the record's key, as its kind does, and gives the
+// signature in the form of the key's algorithm. An enclave key is loaded
+// from the keychain by its fingerprint, checked against the record's public
+// key, and signs in the chip. A wrapped key is the record's encrypted key,
+// which the enclave key under that fingerprint opens for the time of the
+// signature (docs/design.md, "Signing"): nothing of it is kept from one
+// request to the next.
+func signWithKey(record keystore.Record, data []byte) ([]byte, error) {
+	algorithm, point, err := protocol.ECDSAPublicKeyPoint(record.PublicKey)
 	if err != nil {
 		return nil, fmt.Errorf("stored public key: %w", err)
 	}
 
-	key, err := enclave.Load(record.Fingerprint, point)
-	if err != nil {
-		return nil, fmt.Errorf("loading key from the keychain: %w", err)
+	var sigR, sigS *big.Int
+
+	switch algorithm {
+	case protocol.AlgorithmECDSAP256:
+		sigR, sigS, err = signInEnclave(record.Fingerprint, point, data)
+	case protocol.AlgorithmECDSAP521:
+		sigR, sigS, err = enclave.SignWrapped(record.Fingerprint, point, record.EncryptedKey, data)
+		if err != nil {
+			err = fmt.Errorf("wrapped key: %w", err)
+		}
+	default:
+		err = fmt.Errorf("%w: %s", errNoKind, algorithm)
 	}
 
-	defer key.Close()
-
-	sigR, sigS, err := key.Sign(data)
 	if err != nil {
-		return nil, fmt.Errorf("enclave: %w", err)
+		return nil, err
 	}
 
-	signature, err := protocol.ECDSAP256Signature(sigR, sigS)
+	signature, err := protocol.ECDSASignature(algorithm, sigR, sigS)
 	if err != nil {
 		return nil, fmt.Errorf("encoding signature: %w", err)
 	}
 
 	return signature, nil
+}
+
+func signInEnclave(fingerprint string, point, data []byte) (sigR, sigS *big.Int, err error) {
+	key, err := enclave.Load(fingerprint, point)
+	if err != nil {
+		return nil, nil, fmt.Errorf("loading key from the keychain: %w", err)
+	}
+
+	defer key.Close()
+
+	sigR, sigS, err = key.Sign(data)
+	if err != nil {
+		return nil, nil, fmt.Errorf("enclave: %w", err)
+	}
+
+	return sigR, sigS, nil
 }
 
 func (c *connection) extension(payload []byte) protocol.Message {

@@ -184,7 +184,7 @@ func usage(w io.Writer) {
                                        the audit log
   taciturn version | help
 
-  taciturn key create NAME -use locked|unlocked -peers ENTRY[,ENTRY]
+  taciturn key create NAME -kind enclave-p256|wrapped-p521 -use locked|unlocked -peers ENTRY[,ENTRY]
   taciturn key list [-format console|json|ssh]
   taciturn key show NAME [-format console|json]
   taciturn key allow NAME -user USER -host HOST -known-hosts FILE
@@ -194,7 +194,8 @@ func usage(w io.Writer) {
   taciturn key sshsig NAME -namespace NS [-remove]
   taciturn key delete NAME -yes
   taciturn key import                  move v0.1 keys from their blob files into the keychain
-  taciturn key rotate NAME             a successor, served beside NAME@<date>
+  taciturn key rotate NAME [-kind KIND]
+                                       a successor, served beside NAME@<date>
   taciturn key retire NAME             no longer served; the files stay
   taciturn key signers NAME -principal EMAIL
                                        the allowed-signers line, with its validity window

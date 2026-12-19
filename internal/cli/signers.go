@@ -14,7 +14,6 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/forkcloser/taciturn/internal/keystore"
-	"github.com/forkcloser/taciturn/internal/protocol"
 )
 
 var errNoHostKeys = errors.New("no host keys for the host in the known_hosts file")
@@ -41,7 +40,7 @@ func allowedSigner(principal string, record keystore.Record) string {
 	return strings.Join([]string{
 		principal,
 		strings.Join(options, ","),
-		protocol.AlgorithmECDSAP256,
+		record.Algorithm(),
 		base64.StdEncoding.EncodeToString(record.PublicKey),
 	}, " ")
 }

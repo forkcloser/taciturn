@@ -6,12 +6,11 @@ design, the threat model, and the decisions with their dates. Fact and decision 
 are stable; the code refers to them. A number that is missing was a fact or a decision
 about something that no longer exists.
 
-**Decided, not yet built.** v0.4.0 makes enclave keys only. The wrapped kind and what
-comes with it (decisions 20 to 25 and 27: `-kind`, the P-521 key encrypted to an
-enclave key, the signing thread, the memory scan, and the tests Testing names for them)
-are decided here and are not in the code. The change that brings the code removes this
-paragraph. The core limit of decision 22, and decision 26, the deletion that asks for a
-reference first, are in the code after v0.4.0.
+**Decided, not yet built.** v0.4.0 makes enclave keys only; the wrapped kind, `-kind`
+and the deletion that asks the enclave for a reference first (decision 26) are in the
+code after it. Of what is decided here, one thing is not in the code: the hardware
+lane's question for the agent's task port (Tests). The change that brings it takes this
+paragraph out.
 
 ## Why
 

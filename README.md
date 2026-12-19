@@ -1,7 +1,7 @@
 # taciturn
 
-An ssh-agent for keys that live in the Mac's Secure Enclave, built for processes that
-work unattended: a Claude Code session pushing and signing as a bot identity, from
+An ssh-agent for keys held by the Mac's Secure Enclave, or encrypted to it, built for
+processes that work unattended: a Claude Code session pushing and signing as a bot identity, from
 inside its sandbox, with no touch and no screen to unlock.
 
 What it is:
@@ -10,11 +10,16 @@ What it is:
   on a fixed socket) and the command line that creates, lists, inspects, constrains,
   rotates and deletes keys. The bundle is signed with the team's Developer ID and carries
   the provisioning profile that grants its keychain access group.
-- **Keys that never exist outside the enclave.** ECDSA P-256, the one curve the enclave
-  implements. The enclave holds the key; its reference lives in the data-protection
+- **Two kinds of key, chosen when a key is made.** `enclave-p256` is ECDSA P-256, the
+  one curve the enclave signs with: the enclave holds the key, and it never exists
+  outside it. `wrapped-p521` is ECDSA P-521, kept encrypted to an enclave key made for
+  it alone: nothing uses it without this Mac's enclave, and it is decrypted in the
+  agent's process for the time of one signature. What that gives up is in the design's
+  threat model. The enclave key of either kind is referenced from the data-protection
   keychain under the bundle's access group, visible to nothing but code signed by the
-  team with that group. The record on disk carries the policy and the public key, no key
-  material. A key may sign while the screen is locked, until the next reboot.
+  team with that group. The record on disk carries the policy, the public key and, for a
+  wrapped key, the encrypted key. A key may sign while the screen is locked, until the
+  next reboot.
 - **A signature only for what a key is allowed to do.** The agent reads the destination
   OpenSSH binds to a connection (`session-bind@openssh.com`), the user in the
   authentication request, and the namespace of an `ssh-keygen -Y sign` request, and
@@ -48,19 +53,25 @@ log to `~/Library/Logs/org.forkcloser.taciturn/audit.log`.
 ## Use
 
 ```sh
-taciturn key create bot -use locked -peers 'path=/opt/ssh/bin/ssh,path=/opt/ssh/bin/ssh-keygen'
+taciturn key create bot -kind wrapped-p521 -use locked \
+  -peers 'path=/opt/ssh/bin/ssh,path=/opt/ssh/bin/ssh-keygen'
 taciturn key allow bot -user git -host github.com -known-hosts ~/.ssh/known_hosts
 taciturn key sshsig bot -namespace git
 taciturn key list -format ssh
 ```
 
-That is a key that signs while the screen is locked, for the two programs named, to
+That is a P-521 key that signs while the screen is locked, for the two programs named, to
 authenticate as `git` to the server whose host keys `known_hosts` holds for github.com,
 and to sign in the `git` namespace, which is commits and tags. The last command prints the
-public key in the form GitHub and `authorized_keys` take.
+public key in the form GitHub and `authorized_keys` take. `-kind`, `-use` and `-peers`
+are required: nothing about a key is assumed.
 
 A client is pointed at the socket: `ssh` with `IdentityAgent` and
-`PubkeyAcceptedAlgorithms ecdsa-sha2-nistp256`, `ssh-keygen -Y sign` with `SSH_AUTH_SOCK`.
+`PubkeyAcceptedAlgorithms` naming the key's algorithm, `ecdsa-sha2-nistp521` for a
+wrapped key and `ecdsa-sha2-nistp256` for an enclave key; `ssh-keygen -Y sign` with
+`SSH_AUTH_SOCK`. `taciturn key rotate NAME -kind KIND` makes a key's successor of
+another kind; both are served until the old one is retired, so the client names both
+algorithms for that time.
 `taciturn log` prints what was asked and what was answered; `taciturn help` lists every
 command.
 
@@ -105,10 +116,10 @@ A session's sandbox reaches the keychain's daemon and not the enclave's
 ([docs/design.md](docs/design.md), F26). That a key made outside can be neither used nor
 deleted from inside, by the binary under test, cannot be tested unattended: nothing in a
 test puts its own process in a session's sandbox. It is checked by hand at every macOS
-major and whenever the sessions' sandbox changes, in three steps over one key, from the
-repository's root.
+major and whenever the sessions' sandbox changes, in three steps over two keys, one of
+each kind, from the repository's root.
 
-Outside any sandbox, the key is made and left in the keychain:
+Outside any sandbox, the keys are made and left in the keychain:
 
 ```sh
 TACITURN_SANDBOX=make hack/test-hardware.sh -test.run TestSandboxByHand
@@ -123,11 +134,11 @@ bundle="$PWD/.build/hardware/cli/Taciturn.app"
     "$bundle/Contents/MacOS/cli.test" -test.v -test.run TestSandboxByHand )
 ```
 
-It passes when the process is refused the key, and `key delete` fails and leaves the
-store, which the process can write, as it was. It fails, and shows nothing, in a process
-the enclave answers.
+It passes when the process signs with neither key, and `key delete` of each fails and
+leaves the store, which the process can write, as it was. It fails, and shows nothing, in
+a process the enclave answers.
 
-Outside again, the key is found where it was left, and deleted:
+Outside again, each key is found where it was left, signs, and is deleted:
 
 ```sh
 TACITURN_SANDBOX=remove hack/test-hardware.sh -test.run TestSandboxByHand
@@ -137,18 +148,21 @@ TACITURN_SANDBOX=remove hack/test-hardware.sh -test.run TestSandboxByHand
 
 That a key made with `-use locked` signs while the screen is locked, and one made with
 `-use unlocked` does not, is the enclave's behaviour and cannot be tested unattended. It is
-checked by hand at every macOS major. With a key `NAME` that allows the `git` namespace
-and an `ssh-keygen` it names as a peer:
+checked by hand at every macOS major, once for each kind. With a key `NAME` of the kind,
+made with `-use locked`, and a key `WITNESS` made with `-use unlocked`, both allowing the
+`git` namespace and naming an `ssh-keygen` as a peer:
 
 ```sh
-taciturn key list -format ssh | grep ' NAME$' > /tmp/key.pub
+for key in NAME WITNESS; do taciturn key list -format ssh | grep " $key\$" > "/tmp/$key.pub"; done
 ( sleep 30
-  echo locked | SSH_AUTH_SOCK="$HOME/Library/Application Support/taciturn/agent.sock" \
-    ssh-keygen -Y sign -n git -f /tmp/key.pub > /tmp/locked.sig 2> /tmp/locked.err
-  echo "$?" > /tmp/locked.exit ) &
+  for key in NAME WITNESS; do
+    echo locked | SSH_AUTH_SOCK="$HOME/Library/Application Support/taciturn/agent.sock" \
+      ssh-keygen -Y sign -n git -f "/tmp/$key.pub" > "/tmp/$key.sig" 2> "/tmp/$key.err"
+    echo "$?" > "/tmp/$key.exit"
+  done ) &
 ```
 
 Lock the screen within the thirty seconds (Control-Command-Q), wait a minute, unlock.
-For a `locked` key, `/tmp/locked.exit` holds 0 and `/tmp/locked.sig` a signature. For an
-`unlocked` key the exit is not 0, and `taciturn log -json -key NAME` ends with the request
-refused and the enclave's error.
+`/tmp/WITNESS.exit` is not 0, and `taciturn log -json -key WITNESS` ends with the request
+refused and the enclave's error: that refusal is what shows the screen was locked when
+both keys were asked. `/tmp/NAME.exit` holds 0 and `/tmp/NAME.sig` a signature.

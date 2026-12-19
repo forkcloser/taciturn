@@ -1,0 +1,13 @@
+description: "An ssh-agent for keys in the Mac's Secure Enclave, with a per-key policy and an audit log, for unattended sessions"
+homepage: "https://taciturn.forkcloser.org/"
+topics:
+  - apple-silicon
+  - automation
+  - go
+  - golang
+  - macos
+  - secure-enclave
+  - security
+  - ssh
+  - ssh-agent
+  - ssh-keys

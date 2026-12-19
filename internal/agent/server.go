@@ -12,8 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/mycophonic/primordium/filesystem/flock"
-	"github.com/mycophonic/primordium/filesystem/pathcheck"
+	"go.farcloser.world/filesystem/flock"
+	"go.farcloser.world/filesystem/pathcheck"
 
 	"github.com/forkcloser/taciturn/internal/keystore"
 )
@@ -46,7 +46,7 @@ const (
 type Server struct {
 	config   Config
 	listener *net.UnixListener
-	lock     *os.File
+	lock     *flock.Lock
 	slots    chan struct{}
 	wg       sync.WaitGroup
 	next     atomic.Uint64
@@ -90,7 +90,7 @@ func Listen(path string, config Config) (*Server, error) {
 		return nil, fmt.Errorf("agent lock file: %w", err)
 	}
 
-	lock, err := flock.TryLock(path + lockSuffix)
+	lock, err := flock.TryExclusive(path + lockSuffix)
 	if errors.Is(err, flock.ErrLockWouldBlock) {
 		return nil, fmt.Errorf("agent lock %s: %w", path+lockSuffix, ErrBusy)
 	}
@@ -100,14 +100,14 @@ func Listen(path string, config Config) (*Server, error) {
 	}
 
 	if err = removeStaleSocket(path); err != nil {
-		_ = flock.Unlock(lock)
+		_ = lock.Unlock()
 
 		return nil, err
 	}
 
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
-		_ = flock.Unlock(lock)
+		_ = lock.Unlock()
 
 		return nil, fmt.Errorf("listening on %s: %w", path, err)
 	}
@@ -117,7 +117,7 @@ func Listen(path string, config Config) (*Server, error) {
 	// another user is refused whatever either mode says.
 	if err := os.Chmod(path, socketMode); err != nil {
 		_ = listener.Close()
-		_ = flock.Unlock(lock)
+		_ = lock.Unlock()
 
 		return nil, fmt.Errorf("securing %s: %w", path, err)
 	}
@@ -192,7 +192,7 @@ func (s *Server) Close() error {
 		err = nil
 	}
 
-	if unlockErr := flock.Unlock(s.lock); unlockErr != nil && err == nil {
+	if unlockErr := s.lock.Unlock(); unlockErr != nil && err == nil {
 		err = unlockErr
 	}
 

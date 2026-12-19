@@ -194,6 +194,19 @@ func TestExitCodes(t *testing.T) {
 	}
 }
 
+// TestWithoutAHomeDirectory: a command that needs the default locations
+// fails, saying there is no home directory, and writes nothing. It sets the
+// process's environment, so it is not parallel.
+func TestWithoutAHomeDirectory(t *testing.T) {
+	t.Setenv("HOME", "")
+
+	code, stdout, stderr := run(t, "key", "list")
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "no home directory") {
+		t.Errorf("key list without a home directory: exit %d, stdout %q, stderr %q; want 1, nothing, and the reason",
+			code, stdout, stderr)
+	}
+}
+
 func TestVersion(t *testing.T) {
 	t.Parallel()
 
@@ -490,6 +503,95 @@ func tree(t *testing.T, dir string) map[string]string {
 	}
 
 	return files
+}
+
+// What `key show` and `key list` print, to the byte, in both formats: one
+// entry a key, its fields in the order of their names, a rule between two
+// keys on the console, one array in JSON.
+func TestShowAndListPrintExactly(t *testing.T) {
+	t.Parallel()
+
+	dir, first := seed(t, "bot")
+	_, second := seedWrapped(t, "deploy")
+	second.Policy.Namespaces = []string{"git", "file"}
+	second.Policy.Peers = []string{"path=/opt/ssh/bin/ssh", "any"}
+
+	store, err := keystore.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err = store.Create(second); err != nil {
+		t.Fatal(err)
+	}
+
+	console := func(record keystore.Record, kind, namespaces, peers string) string {
+		return "Path: " + record.Name + "\n\n" +
+			"class: after-first-unlock\n" +
+			"created: " + record.Created.Format(time.RFC3339) + "\n" +
+			"destinations: []\n" +
+			"fingerprint: " + record.Fingerprint + "\n" +
+			"kind: " + kind + "\n" +
+			"namespaces: " + namespaces + "\n" +
+			"peers: " + peers + "\n" +
+			"public: " + record.Algorithm() + " " + base64.StdEncoding.EncodeToString(record.PublicKey) + " " + record.Name + "\n"
+	}
+
+	inJSON := func(record keystore.Record, kind, namespaces, peers string) string {
+		return "  {\n" +
+			"    \"object\": \"" + record.Name + "\",\n" +
+			"    \"meta\": {\n" +
+			"      \"class\": \"after-first-unlock\",\n" +
+			"      \"created\": \"" + record.Created.Format(time.RFC3339) + "\",\n" +
+			"      \"destinations\": [],\n" +
+			"      \"fingerprint\": \"" + record.Fingerprint + "\",\n" +
+			"      \"kind\": \"" + kind + "\",\n" +
+			"      \"namespaces\": " + namespaces + ",\n" +
+			"      \"peers\": " + peers + ",\n" +
+			"      \"public\": \"" + record.Algorithm() + " " + base64.StdEncoding.EncodeToString(record.PublicKey) + " " + record.Name + "\"\n" +
+			"    }\n" +
+			"  }"
+	}
+
+	firstConsole := console(first, "enclave-p256", "[]", "[any]")
+	secondConsole := console(second, "wrapped-p521", "[git file]", "[path=/opt/ssh/bin/ssh any]")
+	firstJSON := inJSON(first, "enclave-p256", "null", "[\n        \"any\"\n      ]")
+	secondJSON := inJSON(
+		second,
+		"wrapped-p521",
+		"[\n        \"git\",\n        \"file\"\n      ]",
+		"[\n        \"path=/opt/ssh/bin/ssh\",\n        \"any\"\n      ]",
+	)
+	rule := "\n" + strings.Repeat("─", 80) + "\n\n"
+
+	empty := filepath.Join(t.TempDir(), "none")
+
+	for name, c := range map[string]struct {
+		store string
+		args  []string
+		want  string
+	}{
+		"show":                  {dir, []string{"key", "show", "bot"}, firstConsole},
+		"show, said":            {dir, []string{"key", "show", "bot", "-format", "console"}, firstConsole},
+		"show as JSON":          {dir, []string{"key", "show", "deploy", "-format", "json"}, "[\n" + secondJSON + "\n]\n"},
+		"list":                  {dir, []string{"key", "list"}, firstConsole + rule + secondConsole},
+		"list as JSON":          {dir, []string{"key", "list", "-format", "json"}, "[\n" + firstJSON + ",\n" + secondJSON + "\n]\n"},
+		"an empty list":         {empty, []string{"key", "list"}, ""},
+		"an empty list in JSON": {empty, []string{"key", "list", "-format", "json"}, "[]\n"},
+	} {
+		code, out, errOut := run(t, append(c.args, "-store", c.store)...)
+		if code != 0 || out != c.want || errOut != "" {
+			t.Fatalf("%s: exit %d, stderr %q:\n%s\nwant\n%s", name, code, errOut, out, c.want)
+		}
+	}
+
+	// A format that is none is refused, by its name, and nothing is printed.
+	for _, command := range [][]string{{"key", "show", "bot"}, {"key", "list"}} {
+		code, out, errOut := run(t, append(command, "-store", dir, "-format", "yaml")...)
+		if code != 1 || out != "" || errOut != "taciturn: format: invalid argument: yaml\n" {
+			t.Fatalf("%v as yaml: exit %d: %q %q", command, code, out, errOut)
+		}
+	}
 }
 
 // A wrapped key is listed, shown and written to an allowed-signers file in

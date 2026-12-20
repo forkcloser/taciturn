@@ -2,6 +2,7 @@ package keystore
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -324,11 +325,13 @@ func (s *Store) recordPath(fingerprint string) string {
 }
 
 // locked runs fn holding the store's write lock. What fn returns comes
-// back as it is; only a failure of the lock is reported as one.
+// back as it is; only a failure of the lock is reported as one. The wait
+// for the lock has no end of its own: a writer holds it for one record's
+// write, and a command that waits is ended by whoever runs it.
 func (s *Store) locked(fn func() error) error {
 	var result error
 
-	err := flock.WithExclusive(filepath.Join(s.dir, lockName), func() error {
+	err := flock.WithExclusive(context.Background(), filepath.Join(s.dir, lockName), func() error {
 		result = fn()
 
 		return nil

@@ -3,7 +3,7 @@ module github.com/forkcloser/taciturn
 go 1.27.0
 
 require (
-	go.farcloser.world/filesystem v0.0.0-20261220203248-2ace80c5b8cd
+	go.farcloser.world/filesystem v0.0.0-20261221025635-c320308c7e17
 	golang.org/x/crypto v0.62.0
 	golang.org/x/sys v0.51.0
 )

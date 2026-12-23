@@ -47,10 +47,9 @@ type Record struct {
 	Successor   string `json:"successor,omitempty"`
 }
 
-// The bounds on a name, a blob and an encrypted key.
+// The bounds on a name and an encrypted key.
 const (
 	MaxNameLength   = 64
-	MaxBlob         = 4096
 	MaxEncryptedKey = 1024
 )
 

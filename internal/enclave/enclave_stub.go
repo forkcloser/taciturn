@@ -59,26 +59,6 @@ func Load(label string, public []byte) (*Key, error) {
 	return nil, unavailable()
 }
 
-// Import is ErrUnavailable for arguments it would load: there is no
-// enclave without Security.framework.
-func Import(blob, public []byte, label string) (*Key, error) {
-	if len(blob) == 0 {
-		return nil, fmt.Errorf("empty blob: %w", ErrInvalid)
-	}
-
-	err := validatePoint(public)
-	if err != nil {
-		return nil, err
-	}
-
-	err = ValidateLabel(label)
-	if err != nil {
-		return nil, err
-	}
-
-	return nil, unavailable()
-}
-
 // Delete is ErrUnavailable for a label it would remove: there is no
 // keychain without Security.framework.
 func Delete(label string) error {

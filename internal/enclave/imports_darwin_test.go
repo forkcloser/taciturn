@@ -27,7 +27,7 @@ func otherSymbols() []string {
 		// Core Foundation.
 		"_CFArrayGetCount", "_CFArrayGetTypeID", "_CFArrayGetValueAtIndex",
 		"_CFDataCreate", "_CFDataGetBytePtr", "_CFDataGetLength",
-		"_CFDictionaryCreateMutable", "_CFDictionaryGetValue", "_CFDictionarySetValue",
+		"_CFDictionaryCreateMutable", "_CFDictionarySetValue",
 		"_CFErrorCopyDescription", "_CFErrorGetCode", "_CFGetTypeID", "_CFNumberCreate",
 		"_CFRelease", "_CFRetain",
 		"_CFStringCreateWithCString", "_CFStringGetCString", "_CFStringGetTypeID",

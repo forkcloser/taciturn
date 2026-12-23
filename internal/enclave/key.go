@@ -40,12 +40,12 @@ const AccessGroupSuffix = "org.forkcloser.taciturn"
 // Key is a signing key held by the enclave, as a reference the framework
 // gave this process. Close releases it; a Key left unclosed is released
 // when it is collected. The reference lives in its own holder, released
-// once whether Close, the collector or both ask. The wrapped form of the
-// key stays inside the package: the keychain protects the item, not the
-// material, so nothing exports it (docs/design.md F16).
+// once whether Close, the collector or both ask. The package never reads the
+// wrapped form of the key: the keychain protects the item, not the
+// material, and whoever holds that form can have the enclave sign with it
+// (docs/design.md F16).
 type Key struct {
 	handle *keyHandle
-	blob   []byte
 	public []byte
 }
 

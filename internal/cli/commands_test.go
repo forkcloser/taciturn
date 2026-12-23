@@ -39,6 +39,8 @@ func TestUsage(t *testing.T) {
 		"unknown command":     {[]string{"frobnicate"}, 2, "", `unknown command "frobnicate"`},
 		"key without command": {[]string{"key"}, 2, "", head},
 		"unknown key command": {[]string{"key", "frobnicate"}, 2, "", `unknown key command "frobnicate"`},
+		// v0.2 to v0.4 had it, for the keys of v0.1.
+		"key import, which is gone": {[]string{"key", "import"}, 2, "", `unknown key command "import"`},
 	} {
 		code, out, errOut := run(t, c.args...)
 		if code != c.code || !strings.Contains(out, c.stdout) || !strings.Contains(errOut, c.stderr) {
@@ -135,7 +137,6 @@ func TestCommandsRefuseBadArguments(t *testing.T) {
 			1, "creating",
 		},
 		"list on no store":        {[]string{"key", "list", "-store", notAStore}, 1, "key store"},
-		"import on no store":      {[]string{"key", "import", "-store", notAStore}, 1, "key store"},
 		"list in no such format":  {[]string{"key", "list", "-store", store, "-format", "yaml"}, 1, "format"},
 		"show in no such format":  {[]string{"key", "show", "bot", "-store", store, "-format", "yaml"}, 1, "format"},
 		"allow without a user":    {[]string{"key", "allow", "bot", "-store", store, "-host", "h", "-known-hosts", knownHosts}, 1, "missing argument"},
@@ -388,7 +389,6 @@ func TestAWrongFlagIsToldOnStderr(t *testing.T) {
 		{"doctor"},
 		{"log"},
 		{"key", "list"},
-		{"key", "import"},
 		{"key", "create", "bot"},
 		{"key", "show", "bot"},
 		{"key", "allow", "bot"},
@@ -450,7 +450,6 @@ func TestDoctor(t *testing.T) {
 		"FAIL keychain access group : ",
 		"ok   key store " + store + "\n",
 		"ok   key store readable, 1 keys\n",
-		"ok   0 keys still to move into the keychain",
 		"FAIL key bot " + record.Fingerprint + ": ",
 		"FAIL socket " + absent + ": absent\n",
 	} {
@@ -483,30 +482,22 @@ func TestDoctor(t *testing.T) {
 		t.Fatalf("doctor on a wrapped key:\n%s", out)
 	}
 
-	// A v0.1 blob file still in the store is a finding of its own.
-	if err := os.WriteFile(filepath.Join(store, "leftover.blob"), []byte{1}, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// A v0.1 blob file beside the record is not read, and is no finding:
+	// doctor says of the store what it said without it, and nothing of
+	// keys to move, which was `key import`'s line.
+	_, before, _ := run(t, "doctor", "-store", store, "-socket", absent)
 
-	if err := os.Rename(
-		filepath.Join(store, "leftover.blob"),
+	if err := os.WriteFile(
 		strings.TrimSuffix(recordPath(t, store), ".json")+".blob",
+		[]byte{1},
+		0o600,
 	); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, out, _ = run(
-		t,
-		"doctor",
-		"-store",
-		store,
-		"-socket",
-		absent,
-	); !strings.Contains(
-		out,
-		"FAIL 1 keys still to move into the keychain",
-	) {
-		t.Fatalf("doctor with a blob file in the store:\n%s", out)
+	if _, out, _ = run(t, "doctor", "-store", store, "-socket", absent); out != before ||
+		strings.Contains(out, "still to move") {
+		t.Fatalf("doctor with a blob file in the store:\n%s\nwithout it:\n%s", out, before)
 	}
 
 	// A store that cannot be opened is one finding, and the keys are not

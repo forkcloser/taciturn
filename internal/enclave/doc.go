@@ -24,12 +24,8 @@
 // is another: no signature is ever made with a key that was not checked
 // against its public half.
 //
-// Import is for a key from before keys lived in the keychain, kept as the
-// enclave's wrapped copy of it: it rebuilds the key, checks it the same
-// way, since rebuilding has a trap that makes a new key silently
-// (docs/design.md F4), and stores it. No wrapped copy leaves this package:
-// any process that holds one can have the enclave sign with it
-// (docs/design.md F16).
+// The enclave's wrapped copy of a key is never read: any process that holds
+// one can have the enclave sign with it (docs/design.md F16).
 //
 // The access class a key is made with decides when the enclave agrees to
 // sign: ClassAfterFirstUnlock from the first unlock after boot until the

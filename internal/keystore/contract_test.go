@@ -1,7 +1,7 @@
 // The contract of package keystore is its package comment: one private
 // record file per key under a private directory, replaced atomically,
-// every read checked, the v0.1 blob read for the import alone, and the
-// sentinels for what is refused. The tests here state each clause on one
+// every read checked, a v0.1 blob file never read and removed with its
+// record, and the sentinels for what is refused. The tests here state each clause on one
 // case; bounded_test.go walks the name and fingerprint validators to their
 // edges and holds the store to a model over every short sequence of
 // operations.
@@ -169,10 +169,6 @@ func TestCreateThenRead(t *testing.T) {
 	byFingerprint, err := store.Lookup(record.Fingerprint)
 	if err != nil || byFingerprint.Name != "bot" {
 		t.Fatalf("lookup by fingerprint: %+v %v", byFingerprint, err)
-	}
-
-	if _, err = store.LegacyBlob(record.Fingerprint); !errors.Is(err, keystore.ErrNotFound) {
-		t.Fatalf("a new key has no legacy blob: %v", err)
 	}
 
 	entries, err := os.ReadDir(store.Dir())
@@ -916,63 +912,6 @@ func TestDelete(t *testing.T) {
 	}
 }
 
-// A v0.1 store's blob is read for the import, listed as pending until it is
-// removed, and gone after; a record with no blob has none to give.
-func TestLegacyBlob(t *testing.T) {
-	t.Parallel()
-
-	store := open(t)
-	record, blob := key(t, "bot", 1)
-	fresh, _ := key(t, "fresh", 2)
-
-	if err := store.Create(record); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := store.Create(fresh); err != nil {
-		t.Fatal(err)
-	}
-
-	legacy(t, store, record, blob)
-
-	pending, err := store.LegacyBlobs()
-	if err != nil || len(pending) != 1 || pending[0] != record.Fingerprint {
-		t.Fatalf("pending: %v %v", pending, err)
-	}
-
-	got, err := store.LegacyBlob(record.Fingerprint)
-	if err != nil || !bytes.Equal(got, blob) {
-		t.Fatalf("legacy blob: %x %v", got, err)
-	}
-
-	if _, err = store.LegacyBlob(fresh.Fingerprint); !errors.Is(err, keystore.ErrNotFound) {
-		t.Fatalf("blob of a key without one: %v", err)
-	}
-
-	if err = store.RemoveLegacyBlob(fresh.Fingerprint); !errors.Is(err, keystore.ErrNotFound) {
-		t.Fatalf("removing a blob a key does not have: %v", err)
-	}
-
-	if err = store.RemoveLegacyBlob(record.Fingerprint); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err = store.LegacyBlob(record.Fingerprint); !errors.Is(err, keystore.ErrNotFound) {
-		t.Fatalf("blob after removal: %v", err)
-	}
-
-	pending, err = store.LegacyBlobs()
-	if err != nil || len(pending) != 0 {
-		t.Fatalf("pending after removal: %v %v", pending, err)
-	}
-
-	legacy(t, store, record, make([]byte, keystore.MaxBlob+1))
-
-	if _, err = store.LegacyBlob(record.Fingerprint); !errors.Is(err, keystore.ErrInvalid) {
-		t.Fatalf("oversize blob: %v", err)
-	}
-}
-
 // List is by age, oldest first, whatever the names and the order of
 // creation in the store; keys of one instant come by name.
 func TestListIsOldestFirst(t *testing.T) {
@@ -1131,28 +1070,20 @@ func TestAFileReadableByOthersIsInsecure(t *testing.T) {
 	t.Parallel()
 
 	store := open(t)
-	record, blob := key(t, "bot", 1)
+	record, _ := key(t, "bot", 1)
 
 	if err := store.Create(record); err != nil {
 		t.Fatal(err)
 	}
 
-	legacy(t, store, record, blob)
+	for _, loose := range []os.FileMode{0o640, 0o604} {
+		if err := os.Chmod(recordFile(store, record), loose); err != nil {
+			t.Fatal(err)
+		}
 
-	if err := os.Chmod(blobFile(store, record), 0o640); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := store.LegacyBlob(record.Fingerprint); !errors.Is(err, keystore.ErrInsecure) {
-		t.Fatalf("group-readable blob: %v", err)
-	}
-
-	if err := os.Chmod(recordFile(store, record), 0o604); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := store.Get(record.Fingerprint); !errors.Is(err, keystore.ErrInsecure) {
-		t.Fatalf("world-readable record: %v", err)
+		if _, err := store.Get(record.Fingerprint); !errors.Is(err, keystore.ErrInsecure) {
+			t.Fatalf("a record of mode %o: %v", loose, err)
+		}
 	}
 }
 
@@ -1173,10 +1104,6 @@ func TestLookupsValidateTheirArgument(t *testing.T) {
 
 	if err := store.Delete("bot"); !errors.Is(err, keystore.ErrInvalid) {
 		t.Fatalf("Delete by name: %v", err)
-	}
-
-	if _, err := store.LegacyBlob("bot"); !errors.Is(err, keystore.ErrInvalid) {
-		t.Fatalf("LegacyBlob by name: %v", err)
 	}
 
 	record, _ := key(t, "bot", 1)

@@ -3,7 +3,7 @@ package keystore
 import "errors"
 
 var (
-	// ErrInvalid is a name, a fingerprint, a blob or a record the store
+	// ErrInvalid is a name, a fingerprint or a record the store
 	// refuses as the caller's mistake.
 	ErrInvalid = errors.New("invalid key record")
 	// ErrExists is a key or a name already in the store.

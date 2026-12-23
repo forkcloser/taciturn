@@ -46,8 +46,9 @@ func allowedSigner(principal string, record keystore.Record) string {
 }
 
 // hostKeysFrom reads the host's keys out of a known_hosts file: every entry
-// naming the host exactly, plain, hashed (HashKnownHosts) or bracketed with
-// a port. A marker line is not a host key; a @revoked one takes its key
+// naming the host exactly, plain or bracketed with a port, and every line
+// whose host field is the host's hash (HashKnownHosts) and nothing else. A
+// marker line is not a host key; a @revoked one takes its key
 // away from the hosts it covers, wherever in the file it stands, as it does
 // for ssh (sshd(8), SSH_KNOWN_HOSTS FILE FORMAT). Each line is read on its
 // own. One x/crypto does not read is left out, the agent verifying a
@@ -76,6 +77,11 @@ func hostKeysFrom(path, host string) (keys [][]byte, leftOut []string, err error
 		case marker == "":
 			if name, ok := named(hosts, host); ok {
 				found = append(found, knownLine{number: number + 1, hosts: []string{name}, key: key.Marshal()})
+			} else if hashedAmongOthers(hosts, host) {
+				leftOut = append(leftOut, fmt.Sprintf(
+					"line %d names the host by a hash beside other entries, which ssh does not read as the host's",
+					number+1,
+				))
 			}
 		}
 	}
@@ -149,12 +155,24 @@ func unreadHosts(line []byte) []string {
 	return strings.Split(string(fields[0]), ",")
 }
 
-// named is the name under which one of a line's host entries is the host:
-// the host itself, plain or hashed, or the host bracketed with a port.
+// named is the name under which a line's host field names the host: the
+// host itself, plain or hashed, or the host bracketed with a port. A hash is
+// read as ssh reads it (hostfile.c, match_maybe_hashed): a field that begins
+// as one is one hashed name, the whole of it, and a hash that stands after
+// another entry is a pattern no name matches. So a field that mixes a hash
+// with other entries names the host by none of its hashes.
 func named(entries []string, host string) (string, bool) {
+	if len(entries) > 0 && strings.HasPrefix(entries[0], hashDelimiter) {
+		if len(entries) == 1 && hashedIs(entries[0], host) {
+			return host, true
+		}
+
+		return "", false
+	}
+
 	for _, entry := range entries {
 		switch {
-		case entry == host, hashedIs(entry, host):
+		case entry == host:
 			return host, true
 		case strings.HasPrefix(entry, "["+host+"]:"):
 			return entry, true
@@ -162,6 +180,23 @@ func named(entries []string, host string) (string, bool) {
 	}
 
 	return "", false
+}
+
+// hashedAmongOthers says whether a host field that does not name the host
+// holds its hash beside other entries: a line ssh does not read as the
+// host's, which is worth telling whoever wrote it.
+func hashedAmongOthers(entries []string, host string) bool {
+	if len(entries) < 2 {
+		return false
+	}
+
+	for _, entry := range entries {
+		if hashedIs(entry, host) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // covers says whether the host field of a @revoked line covers a name, as

@@ -331,7 +331,8 @@ func TestPolicyEdits(t *testing.T) {
 // key allow reads a known_hosts file line by line: the host's plain,
 // hashed and bracketed entries are its keys; a marker line is not; a line
 // that cannot be read hides none after it, and is reported when it is the
-// host's own.
+// host's own. A hash beside other entries names nobody, as for ssh, whether
+// it comes first or after, and the line is reported.
 func TestKnownHostsReading(t *testing.T) {
 	t.Parallel()
 
@@ -355,6 +356,8 @@ func TestKnownHostsReading(t *testing.T) {
 		"mixed.example,other.example " + key,
 		"unreadable.example ssh-unknown AAAA",
 		"@revoked mixed.example ssh-unknown AAAA",
+		knownhosts.HashHostname("first.example") + ",beside.example " + key,
+		"before.example," + knownhosts.HashHostname("after.example") + " " + key,
 	}
 
 	if err := os.WriteFile(knownHosts, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
@@ -365,7 +368,10 @@ func TestKnownHostsReading(t *testing.T) {
 		return run(t, "key", "allow", "bot", "-store", store, "-user", "git", "-host", host, "-known-hosts", knownHosts)
 	}
 
-	for _, host := range []string{"plain.example", "hashed.example", "ported.example", "[ported.example]:2222", "other.example"} {
+	for _, host := range []string{
+		"plain.example", "hashed.example", "ported.example", "[ported.example]:2222", "other.example",
+		"before.example",
+	} {
 		code, out, errOut := allow(host)
 		if code != 0 || !strings.Contains(out, host+" as git (1 host keys)") || errOut != "" {
 			t.Fatalf("allow %s: exit %d: %s %s", host, code, out, errOut)
@@ -386,6 +392,11 @@ func TestKnownHostsReading(t *testing.T) {
 		"unreadable.example": "line 10",
 		"hashed":             "no host keys",
 		"absent.example":     "no host keys",
+		// ssh reads line 12 as one hashed name, which no host has, and the
+		// hash on line 13 as a pattern, which no name matches.
+		"first.example":  "line 12 names the host by a hash beside other entries",
+		"beside.example": "no host keys",
+		"after.example":  "line 13 names the host by a hash beside other entries",
 	} {
 		code, _, errOut = allow(host)
 		if code != 1 || !strings.Contains(errOut, "no host keys") || !strings.Contains(errOut, reason) {

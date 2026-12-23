@@ -548,6 +548,72 @@ func TestRotateWithoutTheEnclave(t *testing.T) {
 	}
 }
 
+// A key whose successor is in the store is not rotated again, by its name
+// or its fingerprint: the command says which key is the one to rotate,
+// makes no key, and the store is as it was. It is refused before the
+// enclave is asked, so it is the same answer with it and without. A
+// successor that was deleted is none.
+func TestRotateOfARotatedKey(t *testing.T) {
+	t.Parallel()
+
+	dir, record := seed(t, "bot")
+	_, successor := seed(t, "next")
+
+	store, err := keystore.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err = store.Rotate(record, "bot@20261012", successor); err != nil {
+		t.Fatal(err)
+	}
+
+	_, before, _ := run(t, "key", "list", "-store", dir, "-format", "json")
+
+	for _, handle := range []string{"bot@20261012", record.Fingerprint} {
+		for _, flags := range [][]string{nil, {"-kind", "wrapped-p521"}} {
+			code, out, errOut := run(t, append([]string{"key", "rotate", handle, "-store", dir}, flags...)...)
+			if code != 1 || out != "" || !strings.Contains(errOut, "already has a successor") ||
+				!strings.Contains(errOut, "bot "+successor.Fingerprint+", which is the one to rotate") {
+				t.Fatalf("rotating %s %v: exit %d: %q %q", handle, flags, code, out, errOut)
+			}
+		}
+	}
+
+	if code, after, errOut := run(t, "key", "list", "-store", dir, "-format", "json"); code != 0 || after != before {
+		t.Fatalf("the store after the refusals: exit %d: %q, was %q: %s", code, after, before, errOut)
+	}
+
+	// A retired successor is still one, and the answer says it is retired
+	// and not that it is the one to rotate.
+	if code, _, errOut := run(t, "key", "retire", "bot", "-store", dir); code != 0 {
+		t.Fatalf("retire: exit %d: %s", code, errOut)
+	}
+
+	code, out, errOut := run(t, "key", "rotate", "bot@20261012", "-store", dir)
+	if code != 1 || out != "" || !strings.Contains(errOut, "already has a successor") ||
+		!strings.Contains(errOut, "which is retired") || strings.Contains(errOut, "the one to rotate") {
+		t.Fatalf("rotating a key whose successor is retired: exit %d: %q %q", code, out, errOut)
+	}
+
+	// A successor that was deleted is none: the command goes on to make a
+	// key, which is where it stops in a process without the enclave. With
+	// the enclave it would make one, so the hardware lane is not asked.
+	if enclave.Available() {
+		return
+	}
+
+	if err = store.Delete(successor.Fingerprint); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, errOut = run(t, "key", "rotate", "bot@20261012", "-store", dir)
+	if code != 1 || out != "" || strings.Contains(errOut, "already has a successor") ||
+		!strings.Contains(errOut, enclave.ErrUnavailable.Error()) {
+		t.Fatalf("rotating a key whose successor was deleted: exit %d: %q %q", code, out, errOut)
+	}
+}
+
 // recordPath is the one record file of a store with one key.
 func recordPath(t *testing.T, store string) string {
 	t.Helper()

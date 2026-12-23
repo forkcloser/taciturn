@@ -159,9 +159,11 @@ func (s *Store) Edit(nameOrFingerprint string, change func(*Record) error) (Reco
 // the name renamed and the successor's fingerprint; the successor's record
 // is written with the name the key gave up, the key as its predecessor and
 // the key's policy as the store holds it now, so an edit made since the
-// lookup is the successor's too. A retired key is ErrInvalid, a name or a
-// key already in the store ErrExists, a key not in the store ErrNotFound;
-// nothing is written unless all of it holds. Should the successor's record
+// lookup is the successor's too. A retired key is ErrInvalid, and so is one
+// whose successor is in the store: it is the successor that is rotated. A
+// key whose successor was deleted is rotated again. A name or a key already
+// in the store is ErrExists, a key not in the store ErrNotFound; nothing is
+// written unless all of it holds. Should the successor's record
 // fail to be written, the key's is put back as it was. The two records as
 // written are returned, the key's first.
 func (s *Store) Rotate(current Record, renamed string, successor Record) (rotated, written Record, err error) {
@@ -438,7 +440,8 @@ func (s *Store) rotateLocked(looked Record, renamed string, successor Record) (r
 }
 
 // rotatable is the key a rotation is about, as the store holds it: still as
-// the caller looked it up, not retired, and its new name free.
+// the caller looked it up, not retired, without a successor in the store,
+// and its new name free.
 func rotatable(records []Record, looked Record, renamed string) (Record, error) {
 	held, found := named(records, looked.Fingerprint, true)
 	if !found {
@@ -453,6 +456,15 @@ func rotatable(records []Record, looked Record, renamed string) (Record, error) 
 
 	if held.Retired != nil {
 		return Record{}, fmt.Errorf("key %s is retired: %w", held.Name, ErrInvalid)
+	}
+
+	// A second successor would replace the first link and fork the lineage.
+	// A successor that was deleted since is no link to keep: Delete leaves
+	// the fingerprint behind, and the key is rotated again.
+	if next, linked := named(records, held.Successor, true); linked {
+		return Record{}, fmt.Errorf(
+			"key %s already has a successor, %s: %w", held.Name, next.Fingerprint, ErrInvalid,
+		)
 	}
 
 	if other, taken := named(records, renamed, false); taken && other.Fingerprint != held.Fingerprint {

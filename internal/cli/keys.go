@@ -28,6 +28,7 @@ var (
 	errClass          = errors.New("-use must be locked or unlocked")
 	errConfirm        = errors.New("deletion needs -yes")
 	errRetired        = errors.New("key is retired")
+	errRotated        = errors.New("key already has a successor")
 	errArgument       = errors.New("missing argument")
 	errPeerFlags      = errors.New("-add and -remove are exclusive")
 	errPeerEntry      = errors.New("invalid peer entry")
@@ -904,6 +905,30 @@ func keyDelete(loc locations, args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
+// rotatedAlready is the refusal of a key whose successor is still in the
+// store: that one is rotated, unless it is retired, and then neither is. A
+// successor deleted since is none, and the key is rotated again.
+func rotatedAlready(store *keystore.Store, current keystore.Record) error {
+	if current.Successor == "" {
+		return nil
+	}
+
+	next, err := store.Get(current.Successor)
+
+	switch {
+	case errors.Is(err, keystore.ErrNotFound):
+		return nil
+	case err != nil:
+		return storeError(err)
+	case next.Retired != nil:
+		return fmt.Errorf("%s: %w, %s %s, which is retired", current.Name, errRotated, next.Name, next.Fingerprint)
+	default:
+		return fmt.Errorf(
+			"%s: %w, %s %s, which is the one to rotate", current.Name, errRotated, next.Name, next.Fingerprint,
+		)
+	}
+}
+
 // keyRotate makes NAME's successor with the same class and policy, and the
 // same kind unless -kind names another, renames the current key
 // NAME@<date>, links the two, and serves both until the old one is retired.
@@ -940,6 +965,11 @@ func keyRotate(loc locations, args []string, stdout, stderr io.Writer) error {
 
 	if current.Retired != nil {
 		return fmt.Errorf("%s: %w", name, errRetired)
+	}
+
+	// Refused here, before a key is made for it; the store refuses it too.
+	if err = rotatedAlready(store, current); err != nil {
+		return err
 	}
 
 	// A kind that is none is refused where the key would be made.

@@ -615,9 +615,13 @@ taciturn owns the local half:
 1. `key rotate NAME` makes NAME's successor with the same class and policy, and the same
    kind unless `-kind` names another, names it `NAME` and the current key `NAME@<date>`,
    links the two, and serves both, so a session in the middle of a push keeps working. It
-   prints the successor's public key. A successor of another kind has another algorithm:
-   the client's `PubkeyAcceptedAlgorithms` (F2) has to name both for as long as both keys
-   are served, and that file is the installer's (F12).
+   prints the successor's public key. A key whose successor is in the store is not
+   rotated again: its successor is, unless that one is retired, and then neither is. A
+   key whose successor was deleted is rotated again, under the name it has by then:
+   the new key is `NAME@<date>`, and plain `NAME` does not come back by itself. A
+   successor of another kind has another algorithm: the client's
+   `PubkeyAcceptedAlgorithms` (F2) has to name both for as long as both keys are served,
+   and that file is the installer's (F12).
 2. The successor is registered on GitHub as an authentication key and a signing key, by a
    human logged in as the key's account. taciturn holds no GitHub credential.
 3. `key signers NAME -principal EMAIL` prints the key's allowed-signers line, with its

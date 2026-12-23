@@ -693,6 +693,21 @@ func TestRotate(t *testing.T) {
 		t.Fatalf("a rotation from a lookup made before another rotation: %v", err)
 	}
 
+	// Nor is a key that has its successor: a second one would replace the
+	// link to the first. The lookup is fresh, so it is not the stale one.
+	fresh, err := store.Lookup("bot@1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err = store.Rotate(fresh, "bot@2", another); !errors.Is(err, keystore.ErrInvalid) {
+		t.Fatalf("a rotation of a key that has a successor: %v", err)
+	}
+
+	if got, getErr := store.Get(record.Fingerprint); getErr != nil || !sameRecord(got, old) {
+		t.Fatalf("the rotated key after the refusal: %+v, %v", got, getErr)
+	}
+
 	// A retired key is not rotated.
 	when := created.Add(time.Hour)
 
@@ -707,6 +722,33 @@ func TestRotate(t *testing.T) {
 
 	if _, _, err = store.Rotate(retired, "bot@2", another); !errors.Is(err, keystore.ErrInvalid) {
 		t.Fatalf("a rotation of a retired key: %v", err)
+	}
+
+	// Its predecessor is not rotated either, the successor being in the
+	// store still, retired or not.
+	if _, _, err = store.Rotate(fresh, "bot@2", another); !errors.Is(err, keystore.ErrInvalid) {
+		t.Fatalf("a rotation of a key whose successor is retired: %v", err)
+	}
+
+	// A successor that is deleted leaves its fingerprint on the key it
+	// succeeded, and is no successor any more: that key is rotated again.
+	if err = store.Delete(successor.Fingerprint); err != nil {
+		t.Fatal(err)
+	}
+
+	orphaned, err := store.Lookup("bot@1")
+	if err != nil || orphaned.Successor != successor.Fingerprint {
+		t.Fatalf("the key after its successor was deleted: %+v, %v", orphaned, err)
+	}
+
+	old, next, err = store.Rotate(orphaned, "bot@2", another)
+	if err != nil {
+		t.Fatalf("a rotation of a key whose successor was deleted: %v", err)
+	}
+
+	if old.Name != "bot@2" || old.Successor != another.Fingerprint || next.Name != "bot@1" ||
+		next.Predecessor != record.Fingerprint {
+		t.Fatalf("rotated again: %+v, then %+v", old, next)
 	}
 
 	if list, listErr := store.List(); listErr != nil || len(list) != 3 {

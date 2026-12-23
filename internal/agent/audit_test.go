@@ -325,8 +325,8 @@ func TestEveryRequestLeavesOneRecord(t *testing.T) {
 
 	// Who asked is on every record: this process, by pid, path and
 	// signature, and its parents, nearest first. The path is the
-	// executable's, or, for the main executable of a bundle, which is how
-	// the hardware lane runs this test, the bundle's.
+	// executable's, also when it is the main executable of a bundle, which
+	// is how the hardware lane runs this test.
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -344,8 +344,8 @@ func TestEveryRequestLeavesOneRecord(t *testing.T) {
 		expect(t, one, map[string]any{"peer_pid": os.Getpid(), "peer_signed": true, "connection": first})
 
 		got, _ := filepath.EvalSymlinks(one.text("peer_path"))
-		if got != own && got+"/Contents/MacOS/"+filepath.Base(own) != own {
-			t.Fatalf("peer_path %q, want %q or its bundle", one.text("peer_path"), own)
+		if got != own {
+			t.Fatalf("peer_path %q, want %q", one.text("peer_path"), own)
 		}
 
 		if one.text("peer_identifier") == "" || len(one.text("peer_cdhash")) != 40 ||
@@ -500,13 +500,30 @@ func TestListingPassesOverWhatItLeavesOut(t *testing.T) {
 
 // A peer entry that is a code requirement admits the peer that satisfies
 // it and no other, wherever it stands in the list and whatever stands
-// beside it.
+// beside it. A path entry admits the peer whose executable it names, also
+// when that executable is a bundle's, as it is in the hardware lane; the
+// directory the executable stands in names no peer.
 func TestPeerRequirements(t *testing.T) {
 	t.Parallel()
 	requirePeerIdentity(t)
 
 	own := `identifier "` + ownIdentifier(t) + `"`
 	apple := `anchor apple and identifier "com.apple.ssh"`
+
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// As the process was started, and with every link followed: the
+	// framework gives one of the two.
+	ownPath := []string{policy.PeerPathPrefix + executable, policy.PeerPathPrefix + evaluated(t, executable)}
+	ownDirectory := []string{
+		policy.PeerPathPrefix + filepath.Dir(executable),
+		policy.PeerPathPrefix + filepath.Dir(evaluated(t, executable)),
+		// The bundle's directory, where there is a bundle.
+		policy.PeerPathPrefix + filepath.Dir(filepath.Dir(filepath.Dir(evaluated(t, executable)))),
+	}
 
 	for name, c := range map[string]struct {
 		peers []string
@@ -519,6 +536,8 @@ func TestPeerRequirements(t *testing.T) {
 		"after one that is no requirement":  {[]string{"not a requirement (((", own}, policy.RuleAllowedSSHSig},
 		"only one that is no requirement":   {[]string{"not a requirement ((("}, policy.RulePeer},
 		"no entry at all":                   {nil, policy.RulePeer},
+		"its own executable by path":        {ownPath, policy.RuleAllowedSSHSig},
+		"where its executable stands":       {ownDirectory, policy.RulePeer},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

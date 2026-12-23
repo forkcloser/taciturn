@@ -9,11 +9,14 @@ package peer_test
 
 import (
 	"errors"
+	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/forkcloser/taciturn/internal/peer"
 )
@@ -106,6 +109,129 @@ func TestIdentifySelf(t *testing.T) {
 	if !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(identity.CDHash) {
 		t.Fatalf("cdhash %q", identity.CDHash)
 	}
+}
+
+// The main executable of an app bundle is known by its own path, inside the
+// bundle, and not by the bundle's directory, which is what the framework's
+// SecCodeCopyPath gives for it: a copy of this test binary, in a bundle made
+// around it, connects and is identified.
+func TestAPeerInABundleIsItsExecutable(t *testing.T) {
+	t.Parallel()
+
+	if !haveFramework {
+		t.Skip("no Security.framework in this build")
+	}
+
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	binary, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bundle := filepath.Join(root, "Peer.app")
+	inside := filepath.Join(bundle, "Contents", "MacOS", "peer")
+
+	const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>peer</string>
+<key>CFBundleIdentifier</key><string>org.example.peer</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+`
+
+	if err = os.MkdirAll(filepath.Dir(inside), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err = os.WriteFile(filepath.Join(bundle, "Contents", "Info.plist"), []byte(plist), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err = os.WriteFile(inside, binary, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	socket := filepath.Join(root, "s")
+
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = listener.Close() })
+
+	// The child connects, then lives until its standard input closes: the
+	// peer is a running process while it is identified.
+	child := exec.CommandContext(t.Context(), inside, "-test.run=^TestHelperConnect$")
+
+	child.Env = append(os.Environ(), "TACITURN_HELPER_SOCKET="+socket)
+
+	hold, err := child.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err = child.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		_ = hold.Close()
+		_ = child.Wait()
+	})
+
+	if err = listener.SetDeadline(time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	server, err := listener.AcceptUnix()
+	if err != nil {
+		t.Fatalf("the child did not connect: %v", err)
+	}
+
+	t.Cleanup(func() { _ = server.Close() })
+
+	identity, err := peer.Identify(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(identity.Close)
+
+	if identity.PID != child.Process.Pid || identity.Path != inside {
+		t.Fatalf("the peer is pid %d at %q, want pid %d at %q", identity.PID, identity.Path, child.Process.Pid, inside)
+	}
+}
+
+// TestHelperConnect is the child of TestAPeerInABundleIsItsExecutable: it
+// connects to the socket the environment names and stays until its standard
+// input closes.
+func TestHelperConnect(t *testing.T) {
+	t.Parallel()
+
+	socket := os.Getenv("TACITURN_HELPER_SOCKET")
+	if socket == "" {
+		t.Skip("not the child process")
+	}
+
+	conn, err := net.Dial("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = conn.Close() }()
+
+	_, _ = io.Copy(io.Discard, os.Stdin)
 }
 
 func TestParentsAreAboveThePeer(t *testing.T) {

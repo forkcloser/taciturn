@@ -9,8 +9,9 @@ type Process struct {
 // Identity is what the kernel and the framework say about the peer.
 type Identity struct {
 	PID int
-	// Path is the executable's path as the framework resolves it: for the
-	// main executable of a bundle, the bundle's directory.
+	// Path is the path of the peer's main executable, as the framework
+	// gives it: inside its bundle when it has one, never the bundle's
+	// directory. Empty when the framework gives none.
 	Path string
 	// Identifier is the code signature's identifier; an ad-hoc signature's
 	// is the file's name, and proves nothing.

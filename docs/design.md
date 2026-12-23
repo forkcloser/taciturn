@@ -392,8 +392,8 @@ Per key, in its record, set by the command line:
   out of a known_hosts file, leaving out one the file marks `@revoked` for the host.
 - `namespaces`: the SSHSIG namespaces the key may sign in (`git` for commits and tags).
 - `peers`: who may ask. An entry is `any`, or `path=` and a glob matched against the
-  peer's executable path (for the main executable of an app bundle, the bundle's
-  directory, which is the path Security.framework gives and the audit log records), or a
+  path of the peer's main executable, which is what the audit log records too (for an
+  app, the executable inside its bundle, never the bundle's directory), or a
   code-signing requirement in Apple's requirement language, evaluated on the peer (F9). A
   peer whose path the framework does not give is named by no `path=` entry, whatever the
   glob. The list is the creator's statement, required at

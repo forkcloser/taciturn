@@ -30,29 +30,28 @@ static SecCodeRef taciturn_code(const audit_token_t *token) {
 	return status == errSecSuccess ? code : NULL;
 }
 
-// taciturn_code_path copies the code's path into buf.
-static int taciturn_code_path(SecCodeRef code, char *buf, size_t length) {
-	CFURLRef url = NULL;
-	if (SecCodeCopyPath(code, kSecCSDefaultFlags, &url) != errSecSuccess || url == NULL) {
-		return -1;
-	}
-	Boolean ok = CFURLGetFileSystemRepresentation(url, true, (UInt8 *)buf, length);
-	CFRelease(url);
-	return ok ? 0 : -1;
-}
-
 // taciturn_code_valid says the code matches its signature.
 static int taciturn_code_valid(SecCodeRef code) {
 	return SecCodeCheckValidity(code, kSecCSDefaultFlags, NULL) == errSecSuccess;
 }
 
-// taciturn_code_info copies the signing identifier and the cdhash, as hex.
-static void taciturn_code_info(SecCodeRef code, char *identifier, size_t id_length, char *cdhash, size_t hash_length) {
+// taciturn_code_info copies the path of the code's main executable, the
+// signing identifier and the cdhash, as hex. The path is the file itself
+// for a single file and, for a bundle, the executable its Info.plist names:
+// SecCodeCopyPath would give the bundle's directory there, which is not what
+// a process is known by anywhere else.
+static void taciturn_code_info(SecCodeRef code, char *path, size_t path_length, char *identifier, size_t id_length, char *cdhash, size_t hash_length) {
+	path[0] = 0;
 	identifier[0] = 0;
 	cdhash[0] = 0;
 	CFDictionaryRef info = NULL;
 	if (SecCodeCopySigningInformation((SecStaticCodeRef)code, kSecCSDefaultFlags, &info) != errSecSuccess || info == NULL) {
 		return;
+	}
+	CFTypeRef executable = CFDictionaryGetValue(info, kSecCodeInfoMainExecutable);
+	if (executable == NULL || CFGetTypeID(executable) != CFURLGetTypeID() ||
+	    !CFURLGetFileSystemRepresentation((CFURLRef)executable, true, (UInt8 *)path, (CFIndex)path_length)) {
+		path[0] = 0;
 	}
 	CFStringRef id = CFDictionaryGetValue(info, kSecCodeInfoIdentifier);
 	if (id != NULL) {
@@ -196,20 +195,17 @@ func readPeer(descriptor int) (*Identity, error) {
 	identity.code.ref = code
 	identity.code.satisfied = map[string]bool{}
 
-	var buf [pathBufferSize]C.char
-	if C.taciturn_code_path(code, &buf[0], pathBufferSize) == 0 {
-		identity.Path = C.GoString(&buf[0])
-	}
-
 	identity.ValidSignature = C.taciturn_code_valid(code) != 0
 
 	var (
-		id   [pathBufferSize]C.char
-		hash [pathBufferSize]C.char
+		path       [pathBufferSize]C.char
+		identifier [pathBufferSize]C.char
+		hash       [pathBufferSize]C.char
 	)
 
-	C.taciturn_code_info(code, &id[0], pathBufferSize, &hash[0], pathBufferSize)
-	identity.Identifier = C.GoString(&id[0])
+	C.taciturn_code_info(code, &path[0], pathBufferSize, &identifier[0], pathBufferSize, &hash[0], pathBufferSize)
+	identity.Path = C.GoString(&path[0])
+	identity.Identifier = C.GoString(&identifier[0])
 	identity.CDHash = C.GoString(&hash[0])
 	identity.Parents = parents(pid)
 

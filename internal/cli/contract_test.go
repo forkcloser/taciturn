@@ -332,7 +332,8 @@ func TestPolicyEdits(t *testing.T) {
 // hashed and bracketed entries are its keys; a marker line is not; a line
 // that cannot be read hides none after it, and is reported when it is the
 // host's own. A hash beside other entries names nobody, as for ssh, whether
-// it comes first or after, and the line is reported.
+// it comes first or after, and the line is reported. So is a certificate
+// authority's line that covers the host.
 func TestKnownHostsReading(t *testing.T) {
 	t.Parallel()
 
@@ -358,6 +359,8 @@ func TestKnownHostsReading(t *testing.T) {
 		"@revoked mixed.example ssh-unknown AAAA",
 		knownhosts.HashHostname("first.example") + ",beside.example " + key,
 		"before.example," + knownhosts.HashHostname("after.example") + " " + key,
+		"@cert-authority *.both.example " + key,
+		"host.both.example " + key,
 	}
 
 	if err := os.WriteFile(knownHosts, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
@@ -386,8 +389,16 @@ func TestKnownHostsReading(t *testing.T) {
 		t.Fatalf("a host with one readable and one unreadable key: exit %d: %s %s", code, out, errOut)
 	}
 
+	// A host with a key of its own and an authority over it: the key is
+	// taken, and the authority's line is told.
+	code, out, errOut = allow("host.both.example")
+	if code != 0 || !strings.Contains(out, "(1 host keys)") ||
+		!strings.Contains(errOut, "line 14 is a certificate authority's") {
+		t.Fatalf("a host with a key and an authority: exit %d: %s %s", code, out, errOut)
+	}
+
 	for host, reason := range map[string]string{
-		"marked.example":     "no host keys",
+		"marked.example":     "line 7 is a certificate authority's, and host certificates are not supported",
 		"broken.example":     "line 1",
 		"unreadable.example": "line 10",
 		"hashed":             "no host keys",

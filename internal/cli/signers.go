@@ -48,7 +48,8 @@ func allowedSigner(principal string, record keystore.Record) string {
 // hostKeysFrom reads the host's keys out of a known_hosts file: every entry
 // naming the host exactly, plain or bracketed with a port, and every line
 // whose host field is the host's hash (HashKnownHosts) and nothing else. A
-// marker line is not a host key; a @revoked one takes its key
+// marker line is not a host key; a @cert-authority one that covers the host
+// is reported, host certificates being unsupported; a @revoked one takes its key
 // away from the hosts it covers, wherever in the file it stands, as it does
 // for ssh (sshd(8), SSH_KNOWN_HOSTS FILE FORMAT). Each line is read on its
 // own. One x/crypto does not read is left out, the agent verifying a
@@ -74,17 +75,27 @@ func hostKeysFrom(path, host string) (keys [][]byte, leftOut []string, err error
 			}
 		case marker == "revoked":
 			revoked = append(revoked, knownLine{number: number + 1, hosts: hosts, key: plainKey(key)})
-		case marker == "":
-			if name, ok := named(hosts, host); ok {
+		default:
+			if name, ok := named(hosts, host); marker == "" && ok {
 				found = append(found, knownLine{number: number + 1, hosts: []string{name}, key: key.Marshal()})
-			} else if hashedAmongOthers(hosts, host) {
-				leftOut = append(leftOut, fmt.Sprintf(
-					"line %d names the host by a hash beside other entries, which ssh does not read as the host's",
-					number+1,
-				))
+			} else if why := notTaken(marker, hosts, host); why != "" {
+				leftOut = append(leftOut, fmt.Sprintf("line %d %s", number+1, why))
 			}
 		}
 	}
+
+	keys, leftOut = unrevoked(found, revoked, leftOut)
+	if len(keys) == 0 {
+		return nil, nil, noHostKeys(path, host, leftOut)
+	}
+
+	return keys, leftOut, nil
+}
+
+// unrevoked is the keys of the lines found that no @revoked line takes
+// away, and leftOut with a line for each one taken.
+func unrevoked(found, revoked []knownLine, leftOut []string) ([][]byte, []string) {
+	var keys [][]byte
 
 	for _, line := range found {
 		if by, ok := line.revokedBy(revoked); ok {
@@ -96,11 +107,24 @@ func hostKeysFrom(path, host string) (keys [][]byte, leftOut []string, err error
 		keys = append(keys, line.key)
 	}
 
-	if len(keys) == 0 {
-		return nil, nil, noHostKeys(path, host, leftOut)
-	}
+	return keys, leftOut
+}
 
-	return keys, leftOut, nil
+// notTaken is what to say of a line that gives the host no key and that its
+// writer may have meant for it, or nothing. A certificate authority's line
+// that covers the host: not a host key, and no destination carries an
+// authority (docs/design.md, non-goals), said so that a host known by its
+// certificate alone is not just "no host keys". A line that holds the host's
+// hash beside other entries, which ssh does not read as the host's.
+func notTaken(marker string, hosts []string, host string) string {
+	switch {
+	case marker == "cert-authority" && covers(hosts, host):
+		return "is a certificate authority's, and host certificates are not supported"
+	case marker == "" && hashedAmongOthers(hosts, host):
+		return "names the host by a hash beside other entries, which ssh does not read as the host's"
+	default:
+		return ""
+	}
 }
 
 // noHostKeys is the error for a host the file holds no usable key for,

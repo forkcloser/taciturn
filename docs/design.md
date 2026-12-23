@@ -71,6 +71,10 @@ agent's process for the time of one signature. What that costs is stated where i
   enclave's, GitHub does not accept them (F20), and no OpenSSH release has
   `ssh-mldsa87-p384` yet (decision 23).
 - An ssh client or server of taciturn's own. Both ends are stock OpenSSH.
+- Host certificates. A server that presents one binds the session to the certificate,
+  and a destination holds host keys, not an authority: nothing is listed for such a
+  session, which is refused. `key allow` takes no key from a `@cert-authority` line and
+  says so when the line covers the host. GitHub presents plain host keys.
 - Notifications. The audit log is the notification; a first notification is the first
   step toward a macOS application.
 

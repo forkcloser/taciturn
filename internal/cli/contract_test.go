@@ -361,6 +361,10 @@ func TestKnownHostsReading(t *testing.T) {
 		"before.example," + knownhosts.HashHostname("after.example") + " " + key,
 		"@cert-authority *.both.example " + key,
 		"host.both.example " + key,
+		"back.example,!back.example " + key,
+		"!*.wide.example,host.wide.example " + key,
+		"[some.example]:22,[some.example]:2222,![some.example]:22 " + key,
+		"kept.example,!else.example " + key,
 	}
 
 	if err := os.WriteFile(knownHosts, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
@@ -373,7 +377,7 @@ func TestKnownHostsReading(t *testing.T) {
 
 	for _, host := range []string{
 		"plain.example", "hashed.example", "ported.example", "[ported.example]:2222", "other.example",
-		"before.example",
+		"before.example", "[some.example]:2222", "kept.example",
 	} {
 		code, out, errOut := allow(host)
 		if code != 0 || !strings.Contains(out, host+" as git (1 host keys)") || errOut != "" {
@@ -408,6 +412,10 @@ func TestKnownHostsReading(t *testing.T) {
 		"first.example":  "line 12 names the host by a hash beside other entries",
 		"beside.example": "no host keys",
 		"after.example":  "line 13 names the host by a hash beside other entries",
+		// A '!' pattern that matches the name decides, wherever it stands.
+		"back.example":      "line 16 names the host and holds it under a '!' too",
+		"host.wide.example": "line 17 names the host and holds it under a '!' too",
+		"[some.example]:22": "line 18 names the host and holds it under a '!' too",
 	} {
 		code, _, errOut = allow(host)
 		if code != 1 || !strings.Contains(errOut, "no host keys") || !strings.Contains(errOut, reason) {

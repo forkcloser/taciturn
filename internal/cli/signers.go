@@ -115,13 +115,16 @@ func unrevoked(found, revoked []knownLine, leftOut []string) ([][]byte, []string
 // that covers the host: not a host key, and no destination carries an
 // authority (docs/design.md, non-goals), said so that a host known by its
 // certificate alone is not just "no host keys". A line that holds the host's
-// hash beside other entries, which ssh does not read as the host's.
+// hash beside other entries, or the host and a '!' pattern that matches it,
+// which ssh does not read as the host's.
 func notTaken(marker string, hosts []string, host string) string {
 	switch {
 	case marker == "cert-authority" && covers(hosts, host):
 		return "is a certificate authority's, and host certificates are not supported"
 	case marker == "" && hashedAmongOthers(hosts, host):
 		return "names the host by a hash beside other entries, which ssh does not read as the host's"
+	case marker == "" && takenBack(hosts, host):
+		return "names the host and holds it under a '!' too, which ssh does not read as the host's"
 	default:
 		return ""
 	}
@@ -184,7 +187,9 @@ func unreadHosts(line []byte) []string {
 // read as ssh reads it (hostfile.c, match_maybe_hashed): a field that begins
 // as one is one hashed name, the whole of it, and a hash that stands after
 // another entry is a pattern no name matches. So a field that mixes a hash
-// with other entries names the host by none of its hashes.
+// with other entries names the host by none of its hashes. A name the field
+// also holds under a '!' is not named by it either (match.c,
+// match_pattern_list: a negated pattern that matches decides the list).
 func named(entries []string, host string) (string, bool) {
 	if len(entries) > 0 && strings.HasPrefix(entries[0], hashDelimiter) {
 		if len(entries) == 1 && hashedIs(entries[0], host) {
@@ -194,16 +199,54 @@ func named(entries []string, host string) (string, bool) {
 		return "", false
 	}
 
-	for _, entry := range entries {
-		switch {
-		case entry == host:
-			return host, true
-		case strings.HasPrefix(entry, "["+host+"]:"):
-			return entry, true
+	for _, name := range written(entries, host) {
+		if !negated(entries, name) {
+			return name, true
 		}
 	}
 
 	return "", false
+}
+
+// written is the names a host field writes out for the host: the host
+// itself, and each entry that brackets it with a port.
+func written(entries []string, host string) []string {
+	var names []string
+
+	for _, entry := range entries {
+		if entry == host || strings.HasPrefix(entry, "["+host+"]:") {
+			names = append(names, entry)
+		}
+	}
+
+	return names
+}
+
+// negated says whether a host field holds a '!' pattern that matches the
+// name, read as covers reads one.
+func negated(entries []string, name string) bool {
+	name = strings.ToLower(name)
+
+	for _, entry := range entries {
+		if pattern, ok := strings.CutPrefix(strings.ToLower(entry), "!"); ok && wildcard(pattern, name) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// takenBack says whether a host field writes the host out and holds it
+// under a '!' too, every name it gives it: a line ssh does not read as the
+// host's, which is worth telling whoever wrote it.
+func takenBack(entries []string, host string) bool {
+	if len(entries) > 0 && strings.HasPrefix(entries[0], hashDelimiter) {
+		return false
+	}
+
+	_, ok := named(entries, host)
+
+	return !ok && len(written(entries, host)) > 0
 }
 
 // hashedAmongOthers says whether a host field that does not name the host

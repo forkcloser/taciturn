@@ -396,7 +396,7 @@ Per key, in its record, set by the command line:
   out of a known_hosts file, leaving out one the file marks `@revoked` for the host. A
   hashed name is read as ssh reads it: it names the host when it is the whole of the
   line's host field, and a line that mixes a hash with other entries is not the host's by
-  that hash.
+  that hash. A line that holds the host under a `!` too is not the host's either.
 - `namespaces`: the SSHSIG namespaces the key may sign in (`git` for commits and tags).
 - `peers`: who may ask. An entry is `any`, or `path=` and a glob matched against the
   peer's executable path (for the main executable of an app bundle, the bundle's

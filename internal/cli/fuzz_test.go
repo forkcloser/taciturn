@@ -82,6 +82,7 @@ func FuzzKnownHosts(f *testing.F) {
 	f.Add([]byte("[example.com]:2222 "+key+"\n@revoked * "+key+"\n"), "example.com")
 	f.Add([]byte("|1|c2FsdA==|aGFzaA== "+key+"\n"), "example.com")
 	f.Add([]byte("|1|c2FsdA==|aGFzaA==,example.com "+key+"\n"), "example.com")
+	f.Add([]byte("example.com,!*.com "+key+"\n[example.com]:22,![example.com]:22 "+key+"\n"), "example.com")
 	f.Add([]byte("@cert-authority * "+key+"\nexample.com ssh-unknown AAAA\n"), "example.com")
 	f.Add([]byte("example.com "+key), "")
 	f.Add([]byte{0xff, 0, '\n', ' '}, "\x00")

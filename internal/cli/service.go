@@ -299,6 +299,14 @@ func (d *doctor) checkKeys(store *keystore.Store) {
 	for _, record := range records {
 		err := checkKey(record)
 		d.check(err == nil, "key "+record.Name+" "+record.Fingerprint+describeErr(err))
+
+		// The file is the v0.1 key to whoever reads it, and since `key
+		// import` went no command says it is there.
+		if store.BlobBeside(record.Fingerprint) {
+			d.check(false, "key "+record.Name+" "+record.Fingerprint+
+				": a v0.1 blob file is beside its record, key material this version reads nowhere:"+
+				" import the key with v0.4.0, or delete it")
+		}
 	}
 }
 

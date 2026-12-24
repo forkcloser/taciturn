@@ -373,7 +373,8 @@ A v0.1 store kept the blob of F3 in `<fingerprint>.blob` beside the record. v0.2
 through v0.4.0 had `key import`, which moved such a key into the keychain (F17) and
 deleted the blob file; the command is gone (decision 15), and a key still in its blob
 file is imported with v0.4.0 before this version replaces it. The store reads no blob
-file: `key delete` removes the one beside the record it deletes.
+file: `key delete` removes the one beside the record it deletes, and `doctor` names a
+key that still has one, the file being that key to whoever reads it (F3).
 
 ### Policy, and the decision the agent makes
 

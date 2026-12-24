@@ -71,6 +71,10 @@ agent's process for the time of one signature. What that costs is stated where i
   enclave's, GitHub does not accept them (F20), and no OpenSSH release has
   `ssh-mldsa87-p384` yet (decision 23).
 - An ssh client or server of taciturn's own. Both ends are stock OpenSSH.
+- Host certificates. A server that presents one binds the session to the certificate,
+  and a destination holds host keys, not an authority: nothing is listed for such a
+  session, which is refused. `key allow` takes no key from a `@cert-authority` line and
+  says so when the line covers the host. GitHub presents plain host keys.
 - Notifications. The audit log is the notification; a first notification is the first
   step toward a macOS application.
 
@@ -389,7 +393,11 @@ Per key, in its record, set by the command line:
 - `destinations`: where the key may authenticate. `host` is a label for the listing; the
   host keys, each a public key blob, are what the protocol carries and what the decision
   compares (F8). `key allow NAME -user U -host H -known-hosts FILE` copies the host's keys
-  out of a known_hosts file, leaving out one the file marks `@revoked` for the host.
+  out of a known_hosts file, leaving out one the file marks `@revoked` for the host. A
+  hashed name is read as ssh reads it: it names the host when it is the whole of the
+  line's host field, and a line that mixes a hash with other entries is not the host's by
+  that hash. A line that holds the host under a `!` too is not the host's either, nor is
+  one with a hash ssh would not have written or a pattern too long for it (1023 bytes).
 - `namespaces`: the SSHSIG namespaces the key may sign in (`git` for commits and tags).
 - `peers`: who may ask. An entry is `any`, or `path=` and a glob matched against the
   peer's executable path (for the main executable of an app bundle, the bundle's

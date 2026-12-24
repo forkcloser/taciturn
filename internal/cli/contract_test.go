@@ -13,7 +13,9 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha1"
 	"encoding/base64"
 	"io/fs"
 	"maps"
@@ -331,7 +333,9 @@ func TestPolicyEdits(t *testing.T) {
 // key allow reads a known_hosts file line by line: the host's plain,
 // hashed and bracketed entries are its keys; a marker line is not; a line
 // that cannot be read hides none after it, and is reported when it is the
-// host's own.
+// host's own. A hash beside other entries names nobody, as for ssh, whether
+// it comes first or after, and the line is reported. So is a certificate
+// authority's line that covers the host.
 func TestKnownHostsReading(t *testing.T) {
 	t.Parallel()
 
@@ -355,6 +359,14 @@ func TestKnownHostsReading(t *testing.T) {
 		"mixed.example,other.example " + key,
 		"unreadable.example ssh-unknown AAAA",
 		"@revoked mixed.example ssh-unknown AAAA",
+		knownhosts.HashHostname("first.example") + ",beside.example " + key,
+		"before.example," + knownhosts.HashHostname("after.example") + " " + key,
+		"@cert-authority *.both.example " + key,
+		"host.both.example " + key,
+		"back.example,!back.example " + key,
+		"!*.wide.example,host.wide.example " + key,
+		"[some.example]:22,[some.example]:2222,![some.example]:22 " + key,
+		"kept.example,!else.example " + key,
 	}
 
 	if err := os.WriteFile(knownHosts, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
@@ -365,7 +377,10 @@ func TestKnownHostsReading(t *testing.T) {
 		return run(t, "key", "allow", "bot", "-store", store, "-user", "git", "-host", host, "-known-hosts", knownHosts)
 	}
 
-	for _, host := range []string{"plain.example", "hashed.example", "ported.example", "[ported.example]:2222", "other.example"} {
+	for _, host := range []string{
+		"plain.example", "hashed.example", "ported.example", "[ported.example]:2222", "other.example",
+		"before.example", "[some.example]:2222", "kept.example",
+	} {
 		code, out, errOut := allow(host)
 		if code != 0 || !strings.Contains(out, host+" as git (1 host keys)") || errOut != "" {
 			t.Fatalf("allow %s: exit %d: %s %s", host, code, out, errOut)
@@ -380,17 +395,150 @@ func TestKnownHostsReading(t *testing.T) {
 		t.Fatalf("a host with one readable and one unreadable key: exit %d: %s %s", code, out, errOut)
 	}
 
+	// A host with a key of its own and an authority over it: the key is
+	// taken, and the authority's line is told.
+	code, out, errOut = allow("host.both.example")
+	if code != 0 || !strings.Contains(out, "(1 host keys)") ||
+		!strings.Contains(errOut, "line 14 is a certificate authority's") {
+		t.Fatalf("a host with a key and an authority: exit %d: %s %s", code, out, errOut)
+	}
+
 	for host, reason := range map[string]string{
-		"marked.example":     "no host keys",
+		"marked.example":     "line 7 is a certificate authority's, and host certificates are not supported",
 		"broken.example":     "line 1",
 		"unreadable.example": "line 10",
 		"hashed":             "no host keys",
 		"absent.example":     "no host keys",
+		// ssh reads line 12 as one hashed name, which no host has, and the
+		// hash on line 13 as a pattern, which no name matches.
+		"first.example":  "line 12 names the host by a hash beside other entries",
+		"beside.example": "no host keys",
+		"after.example":  "line 13 names the host by a hash beside other entries",
+		// A '!' pattern that matches the name decides, wherever it stands.
+		"back.example":      "line 16 names the host and holds it under a '!' too",
+		"host.wide.example": "line 17 names the host and holds it under a '!' too",
+		"[some.example]:22": "line 18 names the host and holds it under a '!' too",
 	} {
 		code, _, errOut = allow(host)
 		if code != 1 || !strings.Contains(errOut, "no host keys") || !strings.Contains(errOut, reason) {
 			t.Fatalf("allow %s: exit %d: %s", host, code, errOut)
 		}
+	}
+}
+
+// hashedUnder is a host name hashed as known_hosts writes one, under a salt
+// of any length: "|1|", the salt and the HMAC-SHA1 of the name under it.
+func hashedUnder(salt []byte, host string) (encodedSalt, encodedHash string) {
+	mac := hmac.New(sha1.New, salt)
+	mac.Write([]byte(host))
+
+	return base64.StdEncoding.EncodeToString(salt), base64.StdEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// spareBit is twenty bytes of base64 with a bit set that carries nothing:
+// the same bytes to a decoder, and not what an encoder writes.
+func spareBit(t *testing.T, encoded string) string {
+	t.Helper()
+
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+	last := strings.Index(encoded, "=") - 1
+	if last < 0 {
+		t.Fatalf("%q has no padding, so no spare bit", encoded)
+	}
+
+	other := encoded[:last] + string(alphabet[strings.IndexByte(alphabet, encoded[last])|1]) + encoded[last+1:]
+
+	before, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	after, err := base64.StdEncoding.DecodeString(other)
+	if err != nil || !bytes.Equal(before, after) || other == encoded {
+		t.Fatalf("%q is not %q with a spare bit set: %v", other, encoded, err)
+	}
+
+	return other
+}
+
+// A host field ssh does not read as the host's gives `key allow` no key,
+// each of these checked against `ssh-keygen -l -F host.example -f FILE` of
+// OpenSSH 10.3p1 and 10.6p2: a hash or a salt that decodes to the right
+// bytes and is not written as ssh writes it, a salt that is not twenty
+// bytes, and a field with a pattern of 1023 bytes or more, the '!' not
+// counted. The four beneath are read by ssh, and here: they stand one byte
+// short of each bound.
+func TestKnownHostsLinesSSHDoesNotRead(t *testing.T) {
+	t.Parallel()
+
+	const (
+		key  = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+		host = "host.example"
+	)
+
+	salted := func(length int) string {
+		salt, hash := hashedUnder(bytes.Repeat([]byte{7}, length), host)
+
+		return "|1|" + salt + "|" + hash
+	}
+	salt, hash := hashedUnder(bytes.Repeat([]byte{7}, sha1.Size), host)
+	long, short := strings.Repeat("x", 1023), strings.Repeat("x", 1022)
+
+	const tooLong = "line 1 names the host beside a pattern too long for ssh"
+
+	for name, test := range map[string]struct {
+		field, reason string
+		taken         bool
+	}{
+		"a hash with a spare bit":             {field: "|1|" + salt + "|" + spareBit(t, hash)},
+		"a salt with a spare bit":             {field: "|1|" + spareBit(t, salt) + "|" + hash},
+		"no salt":                             {field: salted(0)},
+		"a salt of eight bytes":               {field: salted(8)},
+		"a salt of thirty-two bytes":          {field: salted(32)},
+		"a long pattern after the host":       {field: host + "," + long, reason: tooLong},
+		"a long pattern before the host":      {field: long + "," + host, reason: tooLong},
+		"a long pattern under a ! after":      {field: host + ",!" + long, reason: tooLong},
+		"a long pattern under a ! before":     {field: "!" + long + "," + host, reason: tooLong},
+		"the hash as ssh writes it":           {field: salted(sha1.Size), taken: true},
+		"a pattern one byte short":            {field: host + "," + short, taken: true},
+		"a pattern one byte short under a !":  {field: host + ",!" + short, taken: true},
+		"a pattern one byte short, before it": {field: "!" + short + "," + host, taken: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			store, _ := seed(t, "bot")
+			knownHosts := filepath.Join(t.TempDir(), "known_hosts")
+
+			if err := os.WriteFile(knownHosts, []byte(test.field+" "+key+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			code, out, errOut := run(
+				t,
+				"key",
+				"allow",
+				"bot",
+				"-store",
+				store,
+				"-user",
+				"git",
+				"-host",
+				host,
+				"-known-hosts",
+				knownHosts,
+			)
+
+			switch {
+			case test.taken:
+				if code != 0 || !strings.Contains(out, host+" as git (1 host keys)") || errOut != "" {
+					t.Fatalf("exit %d: %s %s", code, out, errOut)
+				}
+			case code != 1 || !strings.Contains(errOut, "no host keys") || !strings.Contains(errOut, test.reason):
+				t.Fatalf("exit %d: %s %s", code, out, errOut)
+			}
+		})
 	}
 }
 

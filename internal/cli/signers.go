@@ -115,14 +115,17 @@ func unrevoked(found, revoked []knownLine, leftOut []string) ([][]byte, []string
 // that covers the host: not a host key, and no destination carries an
 // authority (docs/design.md, non-goals), said so that a host known by its
 // certificate alone is not just "no host keys". A line that holds the host's
-// hash beside other entries, or the host and a '!' pattern that matches it,
-// which ssh does not read as the host's.
+// hash beside other entries, the host beside a pattern too long for ssh, or
+// the host and a '!' pattern that matches it, none of which ssh reads as the
+// host's.
 func notTaken(marker string, hosts []string, host string) string {
 	switch {
 	case marker == "cert-authority" && covers(hosts, host):
 		return "is a certificate authority's, and host certificates are not supported"
 	case marker == "" && hashedAmongOthers(hosts, host):
 		return "names the host by a hash beside other entries, which ssh does not read as the host's"
+	case marker == "" && tooLong(hosts) && len(written(hosts, host)) > 0:
+		return "names the host beside a pattern too long for ssh, which does not read it as the host's"
 	case marker == "" && takenBack(hosts, host):
 		return "names the host and holds it under a '!' too, which ssh does not read as the host's"
 	default:
@@ -189,13 +192,18 @@ func unreadHosts(line []byte) []string {
 // another entry is a pattern no name matches. So a field that mixes a hash
 // with other entries names the host by none of its hashes. A name the field
 // also holds under a '!' is not named by it either (match.c,
-// match_pattern_list: a negated pattern that matches decides the list).
+// match_pattern_list: a negated pattern that matches decides the list), and
+// a field with a pattern too long for ssh names nobody.
 func named(entries []string, host string) (string, bool) {
 	if len(entries) > 0 && strings.HasPrefix(entries[0], hashDelimiter) {
 		if len(entries) == 1 && hashedIs(entries[0], host) {
 			return host, true
 		}
 
+		return "", false
+	}
+
+	if tooLong(entries) {
 		return "", false
 	}
 
@@ -206,6 +214,18 @@ func named(entries []string, host string) (string, bool) {
 	}
 
 	return "", false
+}
+
+// tooLong says whether a host field holds a pattern ssh does not read, for
+// its length: such a field names nobody, wherever the pattern stands.
+func tooLong(entries []string) bool {
+	for _, entry := range entries {
+		if len(strings.TrimPrefix(entry, "!")) >= patternLimit {
+			return true
+		}
+	}
+
+	return false
 }
 
 // written is the names a host field writes out for the host: the host
@@ -270,7 +290,9 @@ func hashedAmongOthers(entries []string, host string) bool {
 // ssh reads it (hostfile.c, match_maybe_hashed; match.c, match_pattern_list,
 // case folded). A field that begins as a hash is one hashed name, the whole
 // of it. Any other is a list of patterns: one matches the name, and none
-// that matches it stands under a '!'.
+// that matches it stands under a '!'. A pattern too long for ssh is read
+// here all the same: that takes a key away where ssh would not, never the
+// other way.
 func covers(entries []string, name string) bool {
 	name = strings.ToLower(name)
 
@@ -327,32 +349,37 @@ func wildcard(pattern, text string) bool {
 const (
 	hashDelimiter = "|"
 	hashedPrefix  = "|1|"
-	hashedParts   = 2
 )
 
+// patternLimit is the length from which ssh reads no pattern of a host
+// field, the '!' before it not counted (match.c, match_pattern_list: the
+// list ends there, unmatched, whatever stood before).
+const patternLimit = 1023
+
+// hashedIs says whether an entry is the host's hashed name, as ssh decides it
+// (hostfile.c, host_hash and match_maybe_hashed): the salt is twenty bytes,
+// and the entry is, byte for byte, what hashing the host under that salt
+// writes. So a hash or a salt in an encoding ssh would not write, spare bits
+// set or padding astray, is nobody's, though it decodes to the same bytes.
 func hashedIs(entry, host string) bool {
 	rest, ok := strings.CutPrefix(entry, hashedPrefix)
 	if !ok {
 		return false
 	}
 
-	parts := strings.Split(rest, "|")
-	if len(parts) != hashedParts {
+	encoded, _, ok := strings.Cut(rest, hashDelimiter)
+	if !ok {
 		return false
 	}
 
-	salt, err := base64.StdEncoding.DecodeString(parts[0])
-	if err != nil {
-		return false
-	}
-
-	want, err := base64.StdEncoding.DecodeString(parts[1])
-	if err != nil {
+	salt, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || len(salt) != sha1.Size {
 		return false
 	}
 
 	mac := hmac.New(sha1.New, salt)
 	mac.Write([]byte(host))
 
-	return hmac.Equal(mac.Sum(nil), want)
+	return entry == hashedPrefix+base64.StdEncoding.EncodeToString(salt)+
+		hashDelimiter+base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }

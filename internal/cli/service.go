@@ -296,12 +296,6 @@ func (d *doctor) checkKeys(store *keystore.Store) {
 	records, err := store.List()
 	d.check(err == nil, fmt.Sprintf("key store readable, %d keys%s", len(records), describeErr(err)))
 
-	pending, err := store.LegacyBlobs()
-	d.check(
-		err == nil && len(pending) == 0,
-		fmt.Sprintf("%d keys still to move into the keychain (taciturn key import)%s", len(pending), describeErr(err)),
-	)
-
 	for _, record := range records {
 		err := checkKey(record)
 		d.check(err == nil, "key "+record.Name+" "+record.Fingerprint+describeErr(err))

@@ -84,8 +84,6 @@ func runKey(args []string, stdout, stderr io.Writer) error {
 		return keySSHSig(loc, args[1:], stdout, stderr)
 	case "delete":
 		return keyDelete(loc, args[1:], stdout, stderr)
-	case "import":
-		return keyImport(loc, args[1:], stdout, stderr)
 	case "rotate":
 		return keyRotate(loc, args[1:], stdout, stderr)
 	case "retire":
@@ -361,7 +359,7 @@ func checkKey(record keystore.Record) error {
 
 // proveKey has a test message signed and verifies the signature against
 // the public key the record carries, in the record's algorithm: the check
-// `key import` runs before it lets a blob go, and doctor runs on every key.
+// doctor runs on every key.
 func proveKey(record keystore.Record, sign func(message []byte) (sigR, sigS *big.Int, err error)) error {
 	message := []byte("taciturn key check " + record.Fingerprint)
 
@@ -398,84 +396,6 @@ func proveKey(record keystore.Record, sign func(message []byte) (sigR, sigS *big
 
 	if !ecdsa.Verify(public, digest, sigR, sigS) {
 		return errSignatureCheck
-	}
-
-	return nil
-}
-
-// keyImport moves every v0.1 key whose blob is still in the store into the
-// keychain, proves each by a signature, and deletes the blob only then
-// (docs/design.md, decision 15).
-func keyImport(loc locations, args []string, stdout, stderr io.Writer) error {
-	set := flagSet("key import", stderr)
-	storePath := storeFlag(set, loc)
-
-	if err := parse(set, args); err != nil {
-		return err
-	}
-
-	store, err := openStore(*storePath)
-	if err != nil {
-		return err
-	}
-
-	pending, err := store.LegacyBlobs()
-	if err != nil {
-		return storeError(err)
-	}
-
-	if len(pending) == 0 {
-		_, _ = fmt.Fprintln(stdout, "nothing to import: every key is in the keychain")
-
-		return nil
-	}
-
-	for _, fingerprint := range pending {
-		if err := importKey(store, fingerprint); err != nil {
-			return fmt.Errorf("%s: %w", fingerprint, err)
-		}
-
-		_, _ = fmt.Fprintf(stdout, "imported %s into the keychain; its blob file is gone\n", fingerprint)
-	}
-
-	return nil
-}
-
-func importKey(store *keystore.Store, fingerprint string) error {
-	record, err := store.Get(fingerprint)
-	if err != nil {
-		return storeError(err)
-	}
-
-	blob, err := store.LegacyBlob(fingerprint)
-	if err != nil {
-		return storeError(err)
-	}
-
-	point, err := protocol.ECDSAP256PublicKeyPoint(record.PublicKey)
-	if err != nil {
-		return fmt.Errorf("stored public key: %w", err)
-	}
-
-	key, err := enclave.Import(blob, point, fingerprint)
-	if errors.Is(err, enclave.ErrExists) {
-		// An earlier import stored it and did not get to remove the blob:
-		// the keychain's copy is checked like a fresh one.
-		key, err = enclave.Load(fingerprint, point)
-	}
-
-	if err != nil {
-		return fmt.Errorf("keychain: %w", err)
-	}
-
-	defer key.Close()
-
-	if err = proveKey(record, key.Sign); err != nil {
-		return fmt.Errorf("the keychain key does not sign, the blob stays: %w", err)
-	}
-
-	if err = store.RemoveLegacyBlob(fingerprint); err != nil {
-		return storeError(err)
 	}
 
 	return nil

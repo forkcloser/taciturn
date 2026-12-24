@@ -13,7 +13,7 @@ var (
 	// key's class does not allow it now (a locked screen for
 	// ClassWhenUnlocked) or the framework reported an authorization failure.
 	ErrRefused = errors.New("secure enclave refused")
-	// ErrInvalid is a blob, a label or a class the enclave does not accept.
+	// ErrInvalid is a label, a public key or a class the enclave does not accept.
 	ErrInvalid = errors.New("invalid enclave key")
 	// ErrMismatch is a loaded key whose public half is not the one the
 	// caller stored: the keychain answered with another key.

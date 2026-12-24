@@ -13,11 +13,10 @@
 // hold an advisory lock on the directory's lock file; readers need none,
 // since a record is replaced by rename.
 //
-// A v0.1 store also holds <id>.blob beside each record, the enclave's
-// wrapped key from before keys lived in the keychain. The store reads such
-// a blob for `key import` only (LegacyBlob) and deletes it once the key is
-// in the keychain (RemoveLegacyBlob); LegacyBlobs lists the keys still to
-// move, which doctor reports.
+// A v0.1 store also holds <id>.blob beside a record, the enclave's wrapped
+// key from before keys lived in the keychain. The store reads none: Delete
+// removes the one beside the record it deletes, and that is all it does
+// with them.
 //
 // Every read checks what it reads: a record whose fingerprint is not the
 // fingerprint of its public key, a blob without its record, or JSON that
@@ -30,7 +29,6 @@
 //
 // Limits: a name is 1 to MaxNameLength characters of letters, digits, '.',
 // '_', '@' and '-', not starting with '.' or '-'; a record file is at most
-// 64 KiB, and one larger is ErrCorrupt unread; a v0.1 blob is at most
-// MaxBlob bytes (an enclave blob is a few hundred); an encrypted key is at
-// most MaxEncryptedKey bytes (a P-521 key's is 280).
+// 64 KiB, and one larger is ErrCorrupt unread; an encrypted key is at most
+// MaxEncryptedKey bytes (a P-521 key's is 280).
 package keystore

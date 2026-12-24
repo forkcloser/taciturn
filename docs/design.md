@@ -94,15 +94,15 @@ itself.
 enclave.** A key made with `kSecAttrTokenID = kSecAttrTokenIDSecureEnclave` carries the
 attribute `kSecAttrTokenOID` (wire name `toid`, a few hundred bytes): the key, wrapped by
 this machine's enclave. It is useless on another Mac, and on this one any process that
-holds it can have the enclave sign with it (F16). v0.1 kept that blob in a file; it is
-read today by `key import` alone.
+holds it can have the enclave sign with it (F16). v0.1 kept that blob in a file; nothing
+reads it today.
 
 **F4. Rebuilding a key from its blob has a trap that makes a new key silently.**
 `SecKeyCreateWithData(data, attributes)` with the token id in the attributes ignores `data`
 and reads `kSecAttrTokenOID` from the attributes; when it is absent the call succeeds and
-returns a different, fresh key. The blob therefore goes in the attributes, and a rebuilt
-key is compared with the stored public key before anything is signed with it
-(`enclave.Import`). A key looked up in the keychain is compared the same way
+returns a different, fresh key. So the import of v0.2.0 through v0.4.0 put the blob in the
+attributes and compared the rebuilt key with the stored public key before anything was
+signed with it. A key looked up in the keychain is compared the same way
 (`enclave.Load`), against substitution.
 
 **F5. The access class is the key's own.** It is set when the key is made and nothing
@@ -165,8 +165,8 @@ for a key kept whole in the keychain, F25.
 the profile beside it is killed at launch.
 
 **F16. The keychain protects the item, not the material.** The blob of an enclave key
-kept in the keychain, read by an entitled process, loads and signs in any process. So no
-blob ever leaves the enclave package.
+kept in the keychain, read by an entitled process, loads and signs in any process. So
+taciturn reads none: the enclave package asks the framework for no attribute of a key.
 
 **F17. A key rebuilt from a v0.1 blob is stored in the keychain with one `SecItemAdd`.**
 The key, its public half and its GitHub registration stay what they were.
@@ -369,9 +369,11 @@ that does it and no other: every release from v0.2.0 through v0.4.0 holds the ac
 group and removes the item on the keychain's word (Threat model). The public key stays
 registered on GitHub until a human removes it, which `key delete` says.
 
-A v0.1 store kept the blob of F3 in `<fingerprint>.blob` beside the record. `key import`
-moves such a key into the keychain (F17), proves it with a signature, and only then
-deletes the blob file; `doctor` reports a store that still holds one.
+A v0.1 store kept the blob of F3 in `<fingerprint>.blob` beside the record. v0.2.0
+through v0.4.0 had `key import`, which moved such a key into the keychain (F17) and
+deleted the blob file; the command is gone (decision 15), and a key still in its blob
+file is imported with v0.4.0 before this version replaces it. The store reads no blob
+file: `key delete` removes the one beside the record it deletes.
 
 ### Policy, and the decision the agent makes
 
@@ -491,8 +493,8 @@ design, for both the agent and the command line:
   is forbidden: a test reads the package's source and fails on any name of the framework
   that is not a call on the package's list, in the function the list names and as many
   times as it says. On that list the first call is made on a private key in the one
-  place above, `SecKeyCopyAttributes` on enclave keys only (F3), and `kSecReturnData`
-  nowhere. What the test holds is the names, where they are written: one must be written
+  place above, and `SecKeyCopyAttributes` and `kSecReturnData` are nowhere at all.
+  What the test holds is the names, where they are written: one must be written
   whole and called, and the other ways the language has to write one fail, a block
   among them. It holds them in all the C the package is built from, by failing on C it
   would not read: a file of another kind in the directory, C handed over by a Go file in
@@ -594,7 +596,6 @@ taciturn key disallow NAME -host HOST
 taciturn key peers NAME [-add ENTRY] [-remove ENTRY]
 taciturn key sshsig NAME -namespace NS [-remove]
 taciturn key delete NAME -yes
-taciturn key import
 taciturn key rotate NAME [-kind KIND]
 taciturn key retire NAME
 taciturn key signers NAME -principal EMAIL
@@ -605,7 +606,7 @@ key commands, `agent` and `doctor` take `-store DIR`; `agent`, `status` and `doc
 `-socket PATH`. The exit code is 0 when the command did what it was asked, 1 when it
 refused or failed, 2 for a command line it could not read. Every command
 but `agent` is a process over the store; none talks to the agent. `create`, `rotate`,
-`delete`, `import`, `doctor` and every signature of the agent need the enclave, which
+`delete`, `doctor` and every signature of the agent need the enclave, which
 answers only to the signed bundle, outside any sandbox (F26).
 
 Flags are parsed with the standard `flag` package. The module's dependencies are counted
@@ -741,7 +742,7 @@ fuzz target where bytes are decoded; black-box, through the package's own surfac
   signed with the Apple Development identity and a development profile, and runs it. It
   holds what needs the enclave and the entitlement: for each kind, make, store, load in
   another process, sign and verify, and the lookup from outside the bundle that finds
-  nothing (F14); the import of F17; and the agent end to end, with
+  nothing (F14); and the agent end to end, with
   packcloser/openssh's `sshd` on the loopback and its `ssh` pinned to the agent's key: a
   named destination logs in on a host-bound signature, an unnamed host key gets an empty
   listing, and a forwarded agent sees nothing. Elsewhere those tests skip and say why.
@@ -838,7 +839,9 @@ Each was put with its alternatives; the answer and its reason stand here.
 14. **The release is signed in CI and not notarized**: the bundle is launched by path,
     never through Launch Services. Where the signing credentials live is decision 18.
 15. **Existing keys are imported, not rotated** (F17): `taciturn key import`, once per
-    machine.
+    machine. The command was in v0.2.0 through v0.4.0 and is removed since (2026-12-23):
+    it served the keys of v0.1 alone, and it was the one reason the enclave package read
+    a key's blob (F16).
 16. **The access group is read from the entitlement at run time**; no team identifier is
     in the source.
 17. **Peers are named by requirement once the client is signed**: packcloser/openssh's

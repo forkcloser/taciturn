@@ -83,45 +83,6 @@ static SecKeyRef taciturn_generate(int after_first_unlock, taciturn_error *e) {
 	return key;
 }
 
-// taciturn_blob is the enclave's wrapped copy of the key: the
-// kSecAttrTokenOID attribute, whose name the public headers do not export.
-// It stays inside this package (docs/design.md F16).
-static CFDataRef taciturn_blob(SecKeyRef key) {
-	CFDictionaryRef attributes = SecKeyCopyAttributes(key);
-	if (attributes == NULL) {
-		return NULL;
-	}
-	CFDataRef toid = CFDictionaryGetValue(attributes, CFSTR("toid"));
-	if (toid != NULL) {
-		CFRetain(toid);
-	}
-	CFRelease(attributes);
-	return toid;
-}
-
-// taciturn_load rebuilds a transient key from its blob, for an import of a
-// v0.1 key. The blob goes in the attributes as kSecAttrTokenOID:
-// SecKeyCreateWithData ignores its data argument for a token key and
-// generates a fresh key when the attribute is absent (docs/design.md F4).
-static SecKeyRef taciturn_load(const void *blob, size_t length, taciturn_error *e) {
-	CFErrorRef err = NULL;
-	CFDataRef toid = CFDataCreate(NULL, blob, length);
-	CFDataRef empty = CFDataCreate(NULL, NULL, 0);
-	CFMutableDictionaryRef attributes = taciturn_dictionary();
-	CFDictionarySetValue(attributes, kSecAttrTokenID, kSecAttrTokenIDSecureEnclave);
-	CFDictionarySetValue(attributes, CFSTR("toid"), toid);
-	CFDictionarySetValue(attributes, kSecAttrKeyType, kSecAttrKeyTypeECSECPrimeRandom);
-	CFDictionarySetValue(attributes, kSecAttrKeyClass, kSecAttrKeyClassPrivate);
-
-	SecKeyRef key = SecKeyCreateWithData(empty, attributes, &err);
-	taciturn_capture(err, e);
-
-	CFRelease(attributes);
-	CFRelease(empty);
-	CFRelease(toid);
-	return key;
-}
-
 // taciturn_store adds the key to the data-protection keychain under the
 // access group, labelled, as a permanent item (docs/design.md F13, F17).
 static OSStatus taciturn_store(SecKeyRef key, const char *label, const char *group) {
@@ -359,47 +320,6 @@ func Load(label string, public []byte) (*Key, error) {
 	return key, nil
 }
 
-// Import rebuilds a v0.1 key from its wrapped blob, checks it against the
-// public key, and stores it in the keychain under the label
-// (docs/design.md F17). The returned key is open.
-func Import(blob, public []byte, label string) (*Key, error) {
-	if len(blob) == 0 {
-		return nil, fmt.Errorf("empty blob: %w", ErrInvalid)
-	}
-
-	err := validatePoint(public)
-	if err != nil {
-		return nil, err
-	}
-
-	var cerr C.taciturn_error
-
-	ref := C.taciturn_load(unsafe.Pointer(&blob[0]), C.size_t(len(blob)), &cerr)
-	if ref == 0 {
-		return nil, classify("loading key", cerr)
-	}
-
-	key, err := wrap(ref)
-	if err != nil {
-		return nil, err
-	}
-
-	if !bytes.Equal(key.public, public) {
-		key.Close()
-
-		return nil, ErrMismatch
-	}
-
-	err = key.Store(label)
-	if err != nil {
-		key.Close()
-
-		return nil, err
-	}
-
-	return key, nil
-}
-
 // Delete removes the key labelled so from the keychain, and asks for a
 // reference to it first: the keychain's daemon deletes an item for any
 // process that holds the access group, a sandboxed one too, and only the
@@ -447,19 +367,10 @@ func Delete(label string) error {
 	return nil
 }
 
-// wrap takes ownership of a reference and reads its blob and public key.
+// wrap takes ownership of a reference and reads its public key.
 func wrap(ref C.SecKeyRef) (*Key, error) {
 	key := &Key{handle: &keyHandle{ref: ref}}
 	runtime.AddCleanup(key, (*keyHandle).release, key.handle)
-
-	blob := C.taciturn_blob(ref)
-	if blob == 0 {
-		key.Close()
-
-		return nil, fmt.Errorf("key without a wrapped form: %w", ErrInternal)
-	}
-
-	key.blob = takeData(blob)
 
 	var cerr C.taciturn_error
 

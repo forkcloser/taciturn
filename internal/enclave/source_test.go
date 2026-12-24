@@ -20,14 +20,14 @@ import (
 // frameworkCalls is every call the package makes into Security.framework,
 // by the C function it is made from, with how many times: the list
 // docs/design.md "Signing" speaks of. Three calls can give a private key's
-// bytes, and the list is what keeps them where they are:
+// bytes, and the list is what keeps two where they are and the third out:
 //
 //   - SecKeyCopyExternalRepresentation is made on a private key in
 //     taciturn_make_run alone, once, on the key just made, to encrypt it.
 //     Everywhere else it is made on what SecKeyCopyPublicKey returned.
-//   - SecKeyCopyAttributes is made in taciturn_blob alone, which is given
-//     enclave keys only (F3): for a key that is not the enclave's its
-//     answer carries the key.
+//   - SecKeyCopyAttributes is not made at all: for a key that is not the
+//     enclave's its answer carries the key, and for an enclave key its
+//     blob (F3).
 //   - SecItemCopyMatching is made in taciturn_lookup alone, which asks for
 //     a reference and names the enclave's token; kSecReturnData is nowhere.
 //
@@ -42,8 +42,6 @@ func frameworkCalls() map[string]int {
 		"taciturn_access_groups: SecTaskCopyValueForEntitlement":    1,
 		"taciturn_generate: SecAccessControlCreateWithFlags":        1,
 		"taciturn_generate: SecKeyCreateRandomKey":                  1,
-		"taciturn_blob: SecKeyCopyAttributes":                       1,
-		"taciturn_load: SecKeyCreateWithData":                       1,
 		"taciturn_store: SecItemAdd":                                1,
 		"taciturn_delete: SecItemDelete":                            1,
 		"taciturn_public: SecKeyCopyPublicKey":                      1,
@@ -653,8 +651,8 @@ func fromC() []string {
 		"TACITURN_AT_SIGN", "TACITURN_AT_VERIFY", "TACITURN_DONE",
 		"TACITURN_NO_LOCK", "TACITURN_NO_STACK", "TACITURN_NO_THREAD", "TACITURN_P521_POINT",
 		"sizeof_taciturn_outcome", "taciturn_error", "taciturn_outcome",
-		"taciturn_access_groups", "taciturn_blob", "taciturn_delete", "taciturn_generate",
-		"taciturn_load", "taciturn_lookup", "taciturn_made_point", "taciturn_public", "taciturn_sign",
+		"taciturn_access_groups", "taciturn_delete", "taciturn_generate",
+		"taciturn_lookup", "taciturn_made_point", "taciturn_public", "taciturn_sign",
 		"taciturn_stand_in", "taciturn_stand_in_point", "taciturn_stand_in_public",
 		"taciturn_status", "taciturn_store",
 		"taciturn_wrapped_make", "taciturn_wrapped_sign",

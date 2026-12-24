@@ -382,64 +382,6 @@ func TestLoadRefusesTheWrongKey(t *testing.T) {
 	}
 }
 
-// A v0.1 key, rebuilt from its wrapped blob, is imported into the keychain
-// and is the same key afterwards (docs/design.md F17). The blob comes from
-// the one place this package still reads one: a transient key's own,
-// through the import of a key it made itself.
-func TestImportIsTheSameKey(t *testing.T) {
-	t.Parallel()
-	requireKeychain(t)
-
-	name := label(t)
-	public, blob := transientKeyBlob(t)
-
-	imported, err := enclave.Import(blob, public, name)
-	if err != nil {
-		t.Fatalf("import: %v", err)
-	}
-
-	defer imported.Close()
-
-	if !bytes.Equal(imported.Public(), public) {
-		t.Fatal("imported key differs")
-	}
-
-	loaded, err := enclave.Load(name, public)
-	if err != nil {
-		t.Fatalf("load after import: %v", err)
-	}
-
-	defer loaded.Close()
-
-	message := []byte("signed by the imported key")
-
-	r, s, err := loaded.Sign(message)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if !verifies(t, public, message, r, s) {
-		t.Fatal("the imported key's signature does not verify")
-	}
-
-	other := generate(t)
-	otherPublic := other.Public()
-	other.Close()
-
-	if _, err := enclave.Import(blob, otherPublic, label(t)); !errors.Is(err, enclave.ErrMismatch) {
-		t.Fatalf("import with another public key: %v", err)
-	}
-
-	garbage := append([]byte(nil), blob...)
-	for i := range garbage {
-		garbage[i] ^= 0x5A
-	}
-
-	if _, err := enclave.Import(garbage, public, label(t)); err == nil {
-		t.Fatal("a corrupted blob imported")
-	}
-}
-
 // The keychain item is found from another process entitled to the group:
 // what the CLI stores, the agent loads.
 func TestLoadInAnotherProcess(t *testing.T) {
@@ -555,10 +497,6 @@ func TestRefusesBadArguments(t *testing.T) {
 		t.Fatalf("short public key: %v", err)
 	}
 
-	if _, err := enclave.Import(nil, point, "fine"); !errors.Is(err, enclave.ErrInvalid) {
-		t.Fatalf("empty blob: %v", err)
-	}
-
 	// A class is one of the two, checked before the enclave is asked: the
 	// answer is ErrInvalid with or without an enclave.
 	for _, class := range []enclave.Class{0, enclave.ClassWhenUnlocked + 1, -1} {
@@ -638,15 +576,4 @@ func TestSignAfterCloseIsRefused(t *testing.T) {
 	if err := key.Store(label(t)); !errors.Is(err, enclave.ErrInvalid) && !errors.Is(err, enclave.ErrUnavailable) {
 		t.Fatalf("store after close: %v", err)
 	}
-}
-
-// transientKeyBlob makes a key the v0.1 way and hands back its public point
-// and wrapped blob, through the package's own export for tests.
-func transientKeyBlob(t *testing.T) (public, blob []byte) {
-	t.Helper()
-
-	key := generate(t)
-	defer key.Close()
-
-	return key.Public(), enclave.BlobForTest(key)
 }

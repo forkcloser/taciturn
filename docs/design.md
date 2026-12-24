@@ -409,7 +409,8 @@ Per key, in its record, set by the command line:
   glob. The list is the creator's statement, required at
   `key create`; taciturn assumes nothing and ships no default. An entry is checked when it
   is given, as the agent will read it, since the agent treats what it cannot read as
-  unsatisfied. A path names a file, and proves nothing about what the file is: it is the
+  unsatisfied. `key peers` says of a `path=` entry that names a directory, an app's bundle
+  say, that it admits nobody. A path names a file, and proves nothing about what the file is: it is the
   entry for a client with no signature to name. A requirement names the signer.
 
 What the peer check is worth: it stops a client that speaks the agent protocol itself. A

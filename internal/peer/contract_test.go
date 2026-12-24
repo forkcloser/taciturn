@@ -21,12 +21,27 @@ import (
 	"github.com/forkcloser/taciturn/internal/peer"
 )
 
+// shortDir is a temporary directory with a short path: a socket path is
+// bounded at 104 bytes, and a test's own TempDir carries the test's name.
+func shortDir(t *testing.T) string {
+	t.Helper()
+
+	dir, err := os.MkdirTemp("", "tc") //nolint:usetesting // sun_path is 104 bytes
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	return dir
+}
+
 // selfConnection is a connected pair over a temporary socket: the server
 // side sees this process as its peer.
 func selfConnection(t *testing.T) *net.UnixConn {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), "s")
+	path := filepath.Join(shortDir(t), "s")
 
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
@@ -161,7 +176,7 @@ func TestAPeerInABundleIsItsExecutable(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	socket := filepath.Join(root, "s")
+	socket := filepath.Join(shortDir(t), "s")
 
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 	if err != nil {

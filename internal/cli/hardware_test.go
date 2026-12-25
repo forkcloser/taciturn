@@ -93,9 +93,17 @@ func lifecycle(t *testing.T, kind, rotateTo, successor string) {
 
 	fingerprint := regexp.MustCompile(`SHA256:[A-Za-z0-9+/]{43}`)
 
-	code, out, errOut := run(t, "key", "create", "bot", "-store", dir, "-kind", kind, "-use", "locked", "-peers", "any")
+	// A path entry that names a directory is taken, and said to admit
+	// nobody: the store's parent is one.
+	peers := "any,path=" + filepath.Dir(dir)
+
+	code, out, errOut := run(t, "key", "create", "bot", "-store", dir, "-kind", kind, "-use", "locked", "-peers", peers)
 	if code != 0 {
 		t.Fatalf("create: exit %d: %s", code, errOut)
+	}
+
+	if strings.Count(errOut, "names a directory and admits nobody") != 1 {
+		t.Fatalf("create with a directory as a peer: %s", errOut)
 	}
 
 	first := fingerprint.FindString(out)

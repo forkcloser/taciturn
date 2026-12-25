@@ -1,5 +1,5 @@
-go.farcloser.world/filesystem v0.1.0 h1:ZoG7Z6DYrd+8Mgcyrtet/7JT19x1511sgwJUnJ4DpLI=
-go.farcloser.world/filesystem v0.1.0/go.mod h1:15rVO8DumlyxFZ/Ui+QPokvfZYmRcFiI+zNyX6pvWwU=
+go.farcloser.world/filesystem v0.2.0 h1:c2fr+uOnbPn/F7VX/3KqY3oA02dSn7ji6Wo0BUZWISg=
+go.farcloser.world/filesystem v0.2.0/go.mod h1:15rVO8DumlyxFZ/Ui+QPokvfZYmRcFiI+zNyX6pvWwU=
 go.farcloser.world/xos v1.0.0-rc.2 h1:T7Aa15RDY/Xvq/EtShlsNXtr/8AuDCV4WvRSBJVvyMM=
 go.farcloser.world/xos v1.0.0-rc.2/go.mod h1:CH9tTFShDzeq7K91bYqsfW48+ntwInBbFcEJuBPWyBI=
 golang.org/x/crypto v0.62.0 h1:fnfBGeDTM7ALeYoo88VbAksoKfWscObCOiUvImAbwZo=

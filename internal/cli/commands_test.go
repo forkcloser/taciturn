@@ -482,9 +482,8 @@ func TestDoctor(t *testing.T) {
 		t.Fatalf("doctor on a wrapped key:\n%s", out)
 	}
 
-	// A v0.1 blob file beside the record is not read, and is no finding:
-	// doctor says of the store what it said without it, and nothing of
-	// keys to move, which was `key import`'s line.
+	// A v0.1 blob file beside the record is not read, and is one finding
+	// more, the key named: doctor says the rest as it did without it.
 	_, before, _ := run(t, "doctor", "-store", store, "-socket", absent)
 
 	if err := os.WriteFile(
@@ -495,8 +494,11 @@ func TestDoctor(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, out, _ = run(t, "doctor", "-store", store, "-socket", absent); out != before ||
-		strings.Contains(out, "still to move") {
+	finding := "FAIL key bot " + record.Fingerprint + ": a v0.1 blob file is beside its record"
+
+	_, out, _ = run(t, "doctor", "-store", store, "-socket", absent)
+	if strings.Contains(before, "blob") || strings.Count(out, finding) != 1 ||
+		strings.Count(out, "\n") != strings.Count(before, "\n")+1 {
 		t.Fatalf("doctor with a blob file in the store:\n%s\nwithout it:\n%s", out, before)
 	}
 

@@ -373,7 +373,8 @@ A v0.1 store kept the blob of F3 in `<fingerprint>.blob` beside the record. v0.2
 through v0.4.0 had `key import`, which moved such a key into the keychain (F17) and
 deleted the blob file; the command is gone (decision 15), and a key still in its blob
 file is imported with v0.4.0 before this version replaces it. The store reads no blob
-file: `key delete` removes the one beside the record it deletes.
+file: `key delete` removes the one beside the record it deletes, and `doctor` names a
+key that still has one, the file being that key to whoever reads it (F3).
 
 ### Policy, and the decision the agent makes
 
@@ -400,6 +401,8 @@ Per key, in its record, set by the command line:
   line's host field, and a line that mixes a hash with other entries is not the host's by
   that hash. A line that holds the host under a `!` too is not the host's either, nor is
   one with a hash ssh would not have written or a pattern too long for it (1023 bytes).
+  A `@revoked` line is read the same way, but for one with a long pattern, which still
+  takes its key away where ssh would not: that leaves fewer keys, never more.
 - `namespaces`: the SSHSIG namespaces the key may sign in (`git` for commits and tags).
 - `peers`: who may ask. An entry is `any`, or `path=` and a glob matched against the
   path of the peer's main executable, which is what the audit log records too (for an
@@ -409,7 +412,8 @@ Per key, in its record, set by the command line:
   glob. The list is the creator's statement, required at
   `key create`; taciturn assumes nothing and ships no default. An entry is checked when it
   is given, as the agent will read it, since the agent treats what it cannot read as
-  unsatisfied. A path names a file, and proves nothing about what the file is: it is the
+  unsatisfied. `key peers` says of a `path=` entry that names a directory, an app's bundle
+  say, that it admits nobody. A path names a file, and proves nothing about what the file is: it is the
   entry for a client with no signature to name. A requirement names the signer.
 
 What the peer check is worth: it stops a client that speaks the agent protocol itself. A

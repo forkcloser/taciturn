@@ -15,8 +15,8 @@
 //
 // A v0.1 store also holds <id>.blob beside a record, the enclave's wrapped
 // key from before keys lived in the keychain. The store reads none: Delete
-// removes the one beside the record it deletes, and that is all it does
-// with them.
+// removes the one beside the record it deletes, BlobBeside says whether a
+// record has one, and that is all it does with them.
 //
 // Every read checks what it reads: a record whose fingerprint is not the
 // fingerprint of its public key, a blob without its record, or JSON that

@@ -888,10 +888,22 @@ func TestDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if store.BlobBeside(record.Fingerprint) {
+		t.Fatal("a record without a blob file is said to have one")
+	}
+
 	legacy(t, store, record, blob)
+
+	if !store.BlobBeside(record.Fingerprint) || store.BlobBeside("not a fingerprint") {
+		t.Fatal("the blob file beside the record is not said, or one is said of no key")
+	}
 
 	if err := store.Delete(record.Fingerprint); err != nil {
 		t.Fatal(err)
+	}
+
+	if store.BlobBeside(record.Fingerprint) {
+		t.Fatal("a deleted key is said to have a blob file")
 	}
 
 	if _, err := store.Get(record.Fingerprint); !errors.Is(err, keystore.ErrNotFound) {

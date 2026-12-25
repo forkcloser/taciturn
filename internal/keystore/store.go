@@ -251,6 +251,19 @@ func (s *Store) List() ([]Record, error) {
 	return s.readAll()
 }
 
+// BlobBeside says whether a v0.1 blob file stands beside a key's record. It
+// is looked for and not read: the file is the key to whoever holds it, and
+// nothing here uses it.
+func (s *Store) BlobBeside(fingerprint string) bool {
+	if ValidateFingerprint(fingerprint) != nil {
+		return false
+	}
+
+	_, err := os.Lstat(s.blobPath(fingerprint))
+
+	return err == nil
+}
+
 func (s *Store) blobPath(fingerprint string) string {
 	return filepath.Join(s.dir, fileID(fingerprint)+blobSuffix)
 }

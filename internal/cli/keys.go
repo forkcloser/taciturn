@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -714,13 +715,50 @@ func keyPeers(loc locations, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
+	listPeers(record, stdout, stderr)
+
+	return nil
+}
+
+// listPeers prints who may ask a key to sign, and says of each path entry
+// that names a directory that it admits nobody.
+func listPeers(record keystore.Record, stdout, stderr io.Writer) {
 	_, _ = fmt.Fprintf(stdout, "%s may be asked by %d peers:\n", record.Name, len(record.Policy.Peers))
 
 	for _, entry := range record.Policy.Peers {
 		_, _ = fmt.Fprintf(stdout, "  %s\n", entry)
 	}
 
-	return nil
+	for _, entry := range record.Policy.Peers {
+		if namesADirectory(entry) {
+			_, _ = fmt.Fprintf(
+				stderr,
+				"taciturn: %s names a directory and admits nobody: a peer is known by its executable"+
+					" (for an app, the one inside its bundle, under Contents/MacOS)\n",
+				entry,
+			)
+		}
+	}
+}
+
+// namesADirectory says whether a path entry, read as it is written, names a
+// directory on this machine. A peer's path is its executable, a file, so
+// such an entry admits nobody: an app's bundle, most often, which is what
+// the path of a bundled peer was before it was its executable. An entry
+// with a glob's characters is not looked at, the file system holding
+// nothing by that name that the matcher would read the same way.
+func namesADirectory(entry string) bool {
+	pattern, ok := strings.CutPrefix(entry, policy.PeerPathPrefix)
+	if !ok || strings.ContainsAny(pattern, `*?[\`) {
+		return false
+	}
+
+	info, err := os.Stat(pattern)
+	if err != nil {
+		return false
+	}
+
+	return info.IsDir()
 }
 
 func keySSHSig(loc locations, args []string, stdout, stderr io.Writer) error {

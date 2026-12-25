@@ -1191,9 +1191,46 @@ func TestPeers(t *testing.T) {
 		t.Fatalf("show after peers: %s", out)
 	}
 
-	code, out, _ = run(t, "key", "peers", "deploy", "-store", store)
-	if code != 0 || !strings.Contains(out, "2 peers") {
-		t.Fatalf("peers alone lists: exit %d: %s", code, out)
+	code, out, errOut = run(t, "key", "peers", "deploy", "-store", store)
+	if code != 0 || !strings.Contains(out, "2 peers") || errOut != "" {
+		t.Fatalf("peers alone lists: exit %d: %s %s", code, out, errOut)
+	}
+
+	// A path entry that names a directory, an app's bundle say, is stored
+	// as any other, and said to admit nobody each time the list is shown.
+	// One with a glob's characters is not looked for on the file system.
+	bundle := filepath.Join(t.TempDir(), "Some.app")
+	if err := os.Mkdir(bundle, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	word := "path=" + bundle + " names a directory and admits nobody"
+
+	code, out, errOut = run(t, "key", "peers", "deploy", "-store", store, "-add", "path="+bundle)
+	if code != 0 || !strings.Contains(out, "3 peers") || strings.Count(errOut, word) != 1 {
+		t.Fatalf("add a directory: exit %d: %s %s", code, out, errOut)
+	}
+
+	code, _, errOut = run(t, "key", "peers", "deploy", "-store", store)
+	if code != 0 || strings.Count(errOut, word) != 1 || strings.Count(errOut, "admits nobody") != 1 {
+		t.Fatalf("list with a directory: exit %d: %s", code, errOut)
+	}
+
+	// A directory named as a glob is written: the matcher reads "[a]" as
+	// the letter, so the entry is not that directory's.
+	class := filepath.Join(filepath.Dir(bundle), "[a]")
+	if err := os.Mkdir(class, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, errOut = run(t, "key", "peers", "deploy", "-store", store, "-add", "path="+class)
+	if code != 0 || !strings.Contains(out, "4 peers") || strings.Count(errOut, "admits nobody") != 1 {
+		t.Fatalf("add a glob: exit %d: %s %s", code, out, errOut)
+	}
+
+	code, out, errOut = run(t, "key", "peers", "deploy", "-store", store, "-remove", "path="+bundle)
+	if code != 0 || !strings.Contains(out, "3 peers") || errOut != "" {
+		t.Fatalf("remove the directory: exit %d: %s %s", code, out, errOut)
 	}
 
 	code, _, errOut = run(

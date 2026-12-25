@@ -188,6 +188,8 @@ func keyCreate(loc locations, args []string, stdout, stderr io.Writer) error {
 		authorizedKey(record),
 	)
 
+	tellDirectories(allowed, stderr)
+
 	return nil
 }
 
@@ -729,7 +731,13 @@ func listPeers(record keystore.Record, stdout, stderr io.Writer) {
 		_, _ = fmt.Fprintf(stdout, "  %s\n", entry)
 	}
 
-	for _, entry := range record.Policy.Peers {
+	tellDirectories(record.Policy.Peers, stderr)
+}
+
+// tellDirectories says of each path entry that names a directory that it
+// admits nobody: where a list is shown, and where a key is made with one.
+func tellDirectories(peers []string, stderr io.Writer) {
+	for _, entry := range peers {
 		if namesADirectory(entry) {
 			_, _ = fmt.Fprintf(
 				stderr,

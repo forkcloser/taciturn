@@ -973,12 +973,12 @@ func keyRotate(loc locations, args []string, stdout, stderr io.Writer) error {
 	_, _ = fmt.Fprintf(stdout, "rotated: %s is now %s %s; %s is %s, still served\n%s\n",
 		name, successor.Fingerprint, successor.Class, current.Name, current.Fingerprint, authorizedKey(successor))
 
-	// Another kind is another algorithm, and the client has to accept both
-	// for as long as both keys are served (docs/design.md, "Key rotation").
+	// Another kind is another algorithm, and a client uses the key whose
+	// algorithm it accepts (docs/design.md, "Key rotation").
 	if successor.Algorithm() != current.Algorithm() {
 		_, _ = fmt.Fprintf(
 			stdout,
-			"the new key speaks %s and the old one %s: the client's PubkeyAcceptedAlgorithms has to name both\n",
+			"the new key speaks %s and the old one %s: a client uses the one its PubkeyAcceptedAlgorithms names\n",
 			successor.Algorithm(),
 			current.Algorithm(),
 		)

@@ -70,8 +70,9 @@ A client is pointed at the socket: `ssh` with `IdentityAgent` and
 `PubkeyAcceptedAlgorithms` naming the key's algorithm, `ecdsa-sha2-nistp521` for a
 wrapped key and `ecdsa-sha2-nistp256` for an enclave key; `ssh-keygen -Y sign` with
 `SSH_AUTH_SOCK`. `taciturn key rotate NAME -kind KIND` makes a key's successor of
-another kind; both are served until the old one is retired, so the client names both
-algorithms for that time.
+another kind, and both are served until the old one is retired. A client uses the key
+whose algorithm it names: it names both to use either, or the old one's until it is
+switched to the new one's.
 `taciturn log` prints what was asked and what was answered; `taciturn help` lists every
 command.
 

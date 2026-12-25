@@ -632,9 +632,10 @@ taciturn owns the local half:
    rotated again: its successor is, unless that one is retired, and then neither is. A
    key whose successor was deleted is rotated again, under the name it has by then:
    the new key is `NAME@<date>`, and plain `NAME` does not come back by itself. A
-   successor of another kind has another algorithm: the client's
-   `PubkeyAcceptedAlgorithms` (F2) has to name both for as long as both keys are served,
-   and that file is the installer's (F12).
+   successor of another kind has another algorithm, and a client uses the key whose
+   algorithm its `PubkeyAcceptedAlgorithms` (F2) names: it names both to use either, or
+   the old one's until it is switched to the new one's. That file is the installer's
+   (F12).
 2. The successor is registered on GitHub as an authentication key and a signing key, by a
    human logged in as the key's account. taciturn holds no GitHub credential.
 3. `key signers NAME -principal EMAIL` prints the key's allowed-signers line, with its
@@ -892,7 +893,10 @@ Recorded 2026-11-17:
     memory scan gates a release.
 25. **The bot's key is rotated to `wrapped-p521`** (`key rotate closer-claudio -kind
     wrapped-p521`), by its operator, on two conditions. The sessions' ssh configuration
-    names both algorithms. And a `wrapped-p521` key of the locked class has signed
+    names the algorithm of a key the agent serves at every moment: both, or the old
+    key's until it is switched to the new one's, the old key being served until it is
+    retired. On 2026-12-12 this read "names both algorithms", which is one way of it.
+    And a `wrapped-p521` key of the locked class has signed
     through the agent under a locked screen, by the README's procedure: F27 does not
     have it, and a bot key that does not sign under a locked screen stops every session.
 26. **`key delete` asks for a reference to the key before it deletes, and deletes

@@ -267,9 +267,12 @@ point of one key and the scalar of another, a key is made, `SecKeyCopyPublicKey`
 with the point that was given, and the signature it makes does not verify with that
 point (2026-12-13, with a P-256 key made in software where the enclave key would be; the
 encryption, written again from this description with other primitives, was decrypted by
-the framework in the same run). Not measured: the same under a locked screen, where the
-enclave key carries the class and F7 is expected to hold; what the framework's own
-making of a P-521 key leaves; and the enclave's side of any of it.
+the framework in the same run). Under a locked screen the enclave key carries the class,
+and F7 holds (2026-12-24, macOS 27.0.1, the agent of v0.5.0-rc.2 as installed, by the
+README's procedure): a key of the locked class signed through the agent and the
+signature verified; one of the unlocked class was refused before it and after it, at the
+decryption (`-25308`). Not measured: what the framework's own making of a P-521 key
+leaves; and the enclave's side of any of it.
 
 ## The design
 
@@ -897,8 +900,9 @@ Recorded 2026-11-17:
     key's until it is switched to the new one's, the old key being served until it is
     retired. On 2026-12-12 this read "names both algorithms", which is one way of it.
     And a `wrapped-p521` key of the locked class has signed
-    through the agent under a locked screen, by the README's procedure: F27 does not
-    have it, and a bot key that does not sign under a locked screen stops every session.
+    through the agent under a locked screen, by the README's procedure: a bot key that
+    does not sign under a locked screen stops every session. F27 did not have it on
+    2026-12-12, and has it since 2026-12-24.
 26. **`key delete` asks for a reference to the key before it deletes, and deletes
     nothing when it is refused.** A sandbox refuses it (F26), and a wrapped key's record
     is not lost to a deletion that did not happen. This binds the binaries that carry

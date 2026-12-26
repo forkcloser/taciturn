@@ -477,7 +477,12 @@ func forwardedAgent(t *testing.T, client sshClient, server sshd, logged *records
 
 	// The outer login signed once, allowed; the forwarded side asked for nothing.
 	signs := logged.entries(t, "sign")
-	if len(signs) != before+1 || signs[before]["outcome"] != "allow" {
-		t.Fatalf("signatures during the forwarded session: %v", signs[before:])
+	if len(signs) != before+1 {
+		t.Fatalf("%d signature(s) in the log before the forwarded session and %d after it: %v",
+			before, len(signs), signs)
+	}
+
+	if signs[before]["outcome"] != "allow" {
+		t.Fatalf("the outer login's signature: %v", signs[before])
 	}
 }
